@@ -4,7 +4,7 @@ package dev.kraken.glass;
 final class GlassShader {
     private GlassShader() {}
     static final String CODE =
-        "uniform shader scene; uniform float chromatic;\n" +
+        "uniform shader scene; uniform float chromatic; uniform float strengthScale; uniform float roundness;\n" +
         "uniform float4 bounds;\n" +
         "uniform float4 pill;\n" +
         "uniform float dark;\n" +
@@ -14,14 +14,14 @@ final class GlassShader {
         "float2 capsule(float2 p,float4 b) {\n" +
         " float2 center=(b.xy+b.zw)*0.5;\n" +
         " float2 h=max((b.zw-b.xy)*0.5,float2(0.01));\n" +
-        " float r=min(h.x,h.y);\n" +
+        " float r=min(h.x,h.y)*roundness;\n" +
         " float2 d=p-center;\n" +
         " float2 q=d-clamp(d,-(h-r),h-r);\n" +
         " return float2(length(q)-r,r);\n" +
         "}\n" +
         "float2 normalAt(float2 p,float4 b) {\n" +
         " float2 h=max((b.zw-b.xy)*0.5,float2(0.01));\n" +
-        " float r=min(h.x,h.y);\n" +
+        " float r=min(h.x,h.y)*roundness;\n" +
         " float2 d=p-(b.xy+b.zw)*0.5;\n" +
         " float2 q=d-clamp(d,-(h-r),h-r);\n" +
         " return q/max(length(q),0.001);\n" +
@@ -29,10 +29,10 @@ final class GlassShader {
         "half3 optical(float2 p,float4 b,float2 e,float strength,float split) {\n" +
         " float2 n=normalAt(p,b);\n" +
         " float x=clamp(-e.x/max(e.y*0.68,1.0),0.0,1.0);\n" +
-        " float bend=e.y*strength*(1.0-sqrt(max(0.0,x*(2.0-x))));\n" +
+        " float bend=e.y*strength*strengthScale*(1.0-sqrt(max(0.0,x*(2.0-x))));\n" +
         " float2 q=p-n*bend+float2(pad,pad);\n" +
         " float2 delta=n*bend*split*chromatic;\n" +
-        " return half3(scene.eval(q+delta).r,scene.eval(q).g,scene.eval(q-delta).b);\n" +
+        " if(chromatic<0.5 || split<0.001) return scene.eval(q).rgb; return half3(scene.eval(q+delta).r,scene.eval(q).g,scene.eval(q-delta).b);\n" +
         "}\n" +
         "half3 rimLight(half3 c,float2 p,float4 b,float2 e,float strength) {\n" +
         " float2 n=normalAt(p,b);\n" +
@@ -50,7 +50,7 @@ final class GlassShader {
         "}\n" +
         "half4 barAt(float2 p) {\n" +
         " float2 e=capsule(p,bounds);\n" +
-        " float a=clamp(0.5-e.x,0.0,1.0);\n" +
+        " float a=clamp(0.5-e.x,0.0,1.0); if(a<=0.0) return half4(0.0);\n" +
         " half3 tint=mix(half3(0.97,0.98,1.0),half3(0.07,0.075,0.085),half(dark));\n" +
         " half3 c;\n" +
         " if(frost>0.5) { c=scene.eval(p+float2(pad,pad)).rgb; c=mix(c,tint,half(mix(0.38,0.52,dark))); c=rimLight(c,p,bounds,e,0.46); return half4(c*half(a),half(a)); }\n" +
@@ -74,10 +74,10 @@ final class GlassShader {
         "   if(frost>0.5) { half3 fc=mix(underAt(p),mix(half3(0.85),half3(0.38),half(dark)),half(0.55)); fc=rimLight(fc,p,pill,pe,0.34); return half4(fc*half(pa),half(pa))+outColor*half(1.0-pa); }\n" +
         "   float2 n=normalAt(p,pill);\n" +
         "   float x=clamp(-pe.x/max(pe.y*0.68,1.0),0.0,1.0);\n" +
-        "   float bend=pe.y*(0.105+0.4125*lift)*(1.0-sqrt(max(0.0,x*(2.0-x))));\n" +
+        "   float bend=pe.y*(0.105+0.4125*lift)*strengthScale*(1.0-sqrt(max(0.0,x*(2.0-x))));\n" +
         "   float2 q=p-n*bend;\n" +
         "   float2 delta=n*bend*0.12*lift*chromatic;\n" +
-        "   half3 lifted=half3(underAt(q+delta).r,underAt(q).g,underAt(q-delta).b);\n" +
+        "   half3 lifted=half3(0.0); if(lift>0.003) { if(chromatic>0.5) lifted=half3(underAt(q+delta).r,underAt(q).g,underAt(q-delta).b); else lifted=underAt(q); }\n" +
         "   half3 rest=optical(p,pill,pe,0.105,0.0);\n" +
         "   rest=mix(rest,tint,half(mix(0.24,0.31,dark)));\n" +
         "   rest=mix(rest,mix(half3(0.50),half3(0.78),half(dark)),half(0.12));\n" +
@@ -90,5 +90,15 @@ final class GlassShader {
         " return outColor;\n" +
         "}";
     static final String ICONS =
-        "uniform shader scene; uniform float chromatic; uniform float4 pill; uniform float lift; uniform float pad; half4 main(float2 uv) { float2 p=uv-float2(pad); float2 h=max((pill.zw-pill.xy)*0.5,float2(0.01)); float r=min(h.x,h.y); float2 d=p-(pill.xy+pill.zw)*0.5; float2 q=d-clamp(d,-(h-r),h-r); float len=length(q); float e=len-r; half4 orig=scene.eval(uv); if(e>=0.0) return orig; float2 n=q/max(len,0.001); float x=clamp(-e/max(r*0.68,1.0),0.0,1.0); float bend=r*(0.105+0.4125*lift)*(1.0-sqrt(max(0.0,x*(2.0-x)))); float mask=clamp(-e/2.0,0.0,1.0)*lift; float2 pos=uv-n*bend; float2 delta=n*bend*0.12*chromatic; half4 rr=scene.eval(pos+delta); half4 gg=scene.eval(pos); half4 bb=scene.eval(pos-delta); half a=max(rr.a,max(gg.a,bb.a)); half4 refr=half4(min(half3(rr.r,gg.g,bb.b),half3(a)),a); return mix(orig,refr,half(mask)); }";
+        "uniform shader scene; uniform float chromatic; uniform float4 pill; uniform float lift; uniform float pad; uniform float strengthScale; uniform float roundness; uniform float halo; uniform float haloDark;\n" +
+        "half4 main(float2 uv) {\n" +
+        " half4 orig=scene.eval(uv); half4 outColor=orig;\n" +
+        " if(lift>0.002 && pill.z>pill.x && pill.w>pill.y) {\n" +
+        "  float2 p=uv-float2(pad); float2 h=max((pill.zw-pill.xy)*0.5,float2(0.01)); float r=min(h.x,h.y)*roundness; float2 d=p-(pill.xy+pill.zw)*0.5; float2 q=d-clamp(d,-(h-r),h-r); float len=length(q); float e=len-r;\n" +
+        "  if(e<0.0) { float2 n=q/max(len,0.001); float x=clamp(-e/max(r*0.68,1.0),0.0,1.0); float bend=r*(0.105+0.4125*lift)*strengthScale*(1.0-sqrt(max(0.0,x*(2.0-x)))); float mask=clamp(-e/2.0,0.0,1.0)*lift; float2 pos=uv-n*bend; float2 delta=n*bend*0.12*chromatic; half4 gg=scene.eval(pos); half4 refr=gg; if(chromatic>0.5) { half4 rr=scene.eval(pos+delta); half4 bb=scene.eval(pos-delta); half a=max(rr.a,max(gg.a,bb.a)); refr=half4(min(half3(rr.r,gg.g,bb.b),half3(a)),a); } outColor=mix(orig,refr,half(mask)); }\n" +
+        " }\n" +
+        " if(halo>0.0 && outColor.a<0.98) {\n" +
+        "  float2 dx=float2(halo,0.0); float2 dy=float2(0.0,halo); half4 near=scene.eval(uv+dx); half4 other=scene.eval(uv-dx); if(other.a>near.a)near=other; other=scene.eval(uv+dy); if(other.a>near.a)near=other; other=scene.eval(uv-dy); if(other.a>near.a)near=other; half a=near.a;\n" +
+        "  half edge=half(clamp(float(a)*0.80,0.0,1.0))*(half(1.0)-outColor.a); float lum=dot(float3(near.rgb)/max(float(a),0.001),float3(0.2126,0.7152,0.0722)); float contrast=a>0.05?step(0.45,lum):haloDark; half3 color=mix(half3(1.0),half3(0.0),half(contrast)); outColor+=half4(color*edge,edge);\n" +
+        " } return outColor; }";
 }

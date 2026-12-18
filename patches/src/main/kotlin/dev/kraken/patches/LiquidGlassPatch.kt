@@ -81,10 +81,31 @@ val liquidGlassPatch = patch(
             )
         }
 
-        if (PivotTouch.matchOrNull() != null) PivotTouch.method.addInstruction(
+        if (PivotTouch.matchOrNull() != null) PivotTouch.method.addInstructionsAtControlFlowLabel(
             0,
-            "invoke-static/range {p0 .. p1}, $BRIDGE->touch(Landroid/view/View;Landroid/view/MotionEvent;)V"
+            """
+                invoke-static/range {p0 .. p1}, $BRIDGE->touch(Landroid/view/View;Landroid/view/MotionEvent;)Z
+                move-result v0
+                if-eqz v0, :kraken_native_touch
+                const/4 v0, 0x1
+                return v0
+                :kraken_native_touch
+                nop
+            """
+        )
+
+        // Native bottom UI height publisher verified in the supplied original APK.
+        // Reserve room only for PIVOT_BAR, never for the mini-player's own height.
+        val publisher = mutableClassDefBy("Latej;").methods.firstOrNull {
+            it.name == "f" && it.parameterTypes.map { p -> p.toString() } == listOf("Latei;", "I") &&
+                it.returnType == "V" && it.implementation != null
+        }
+        publisher?.addInstructionsAtControlFlowLabel(
+            0,
+            """
+                invoke-static/range {p0 .. p2}, $BRIDGE->bottomHeight(Ljava/lang/Object;Ljava/lang/Enum;I)I
+                move-result p2
+            """
         )
     }
 }
-

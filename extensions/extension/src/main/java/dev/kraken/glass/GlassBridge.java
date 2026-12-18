@@ -13,7 +13,7 @@ public final class GlassBridge {
         // A chained constructor can return while the outer constructor is still initializing.
         // Posting ensures layout and native listeners are ready before installing the renderer.
         bar.post(() -> {
-            try { KrakenSettings.init(bar.getContext()); GlassController.attach(bar); }
+            try { KrakenSettings.init(bar.getContext()); density=bar.getResources().getDisplayMetrics().density; GlassController.attach(bar); refreshBottomRoom(); }
             catch (RuntimeException | LinkageError e) { Log.w("KrakenGlass", "Stock navigation retained", e); }
         });
     }
@@ -22,10 +22,34 @@ public final class GlassBridge {
         try { GlassController.selection(tab, selected); }
         catch (RuntimeException | LinkageError e) { Log.w("KrakenGlass", "Selection hook failed", e); }
     }
-    public static void touch(View bar, MotionEvent event) {
-        if (Build.VERSION.SDK_INT < 33 || bar == null || event == null) return;
-        try { GlassController.attach(bar); GlassController.touch(bar, event); }
-        catch (RuntimeException | LinkageError e) { Log.w("KrakenGlass", "Touch hook failed", e); }
+    public static boolean touch(View bar, MotionEvent event) {
+        if (Build.VERSION.SDK_INT < 33 || bar == null || event == null) return false;
+        try { GlassController.attach(bar); return GlassController.touch(bar, event); }
+        catch (RuntimeException | LinkageError e) { Log.w("KrakenGlass", "Touch hook failed", e); return false; }
+    }
+    private static java.lang.ref.WeakReference<Object> publisher=new java.lang.ref.WeakReference<>(null);
+    private static Enum<?> kind;
+    private static int nativeHeight,reportedHeight;
+    private static float density=android.content.res.Resources.getSystem().getDisplayMetrics().density;
+    public static int bottomHeight(Object owner,Enum<?> type,int height){
+        if(type==null||!"PIVOT_BAR".equals(type.name()))return height;
+        publisher=new java.lang.ref.WeakReference<>(owner);kind=type;nativeHeight=height;
+        int extra=0;
+        if(Build.VERSION.SDK_INT>=33&&KrakenSettings.enabled()&&height>0){
+            extra=Math.max(0,Math.round((KrakenSettings.gap()+10)*density-height*(1-KrakenSettings.size()/100f)));
+        }
+        reportedHeight=height+extra;
+        return reportedHeight;
+    }
+    static void refreshBottomRoom(){
+        Object owner=publisher.get();Enum<?> type=kind;
+        if(owner==null||type==null||nativeHeight<=0)return;
+        int target=nativeHeight;
+        if(KrakenSettings.enabled())target+=Math.max(0,Math.round((KrakenSettings.gap()+10)*density-nativeHeight*(1-KrakenSettings.size()/100f)));
+        if(target==reportedHeight)return;
+        try{
+            java.lang.reflect.Method m=owner.getClass().getDeclaredMethod("f",type.getDeclaringClass(),int.class);
+            m.setAccessible(true);m.invoke(owner,type,nativeHeight);
+        }catch(ReflectiveOperationException|RuntimeException e){Log.w("KrakenGlass","Bottom room refresh failed",e);}
     }
 }
-

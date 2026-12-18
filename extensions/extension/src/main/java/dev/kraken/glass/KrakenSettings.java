@@ -4,7 +4,15 @@ import android.app.Activity;
 import android.app.Application;
 import android.app.Fragment;
 import android.app.FragmentManager;
-import android.app.AlertDialog;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.ColorFilter;
+import android.graphics.PixelFormat;
+import android.graphics.drawable.Drawable;
+import android.preference.PreferenceCategory;
+import android.preference.SwitchPreference;
+import android.view.ViewGroup;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Bundle;
@@ -13,8 +21,6 @@ import android.preference.PreferenceFragment;
 import android.preference.PreferenceScreen;
 import android.view.View;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.Switch;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
@@ -34,13 +40,23 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
     }
     static boolean enabled() { return prefs!=null && prefs.getBoolean("enabled",false); }
     static boolean chromatic() { return prefs==null || prefs.getBoolean("chromatic",true); }
-    static int size() { return prefs==null?88:prefs.getInt("size",88); }
-    static int gap() { return prefs==null?16:prefs.getInt("gap",16); }
+    static int size() { return number("size",88); }
+    static int gap() { return number("gap",16); }
+    static int width() { return number("width",92); }
+    static int rounding() { return number("rounding",100); }
+    static int strength() { return number("strength",100); }
+    static int blurAmount() { return number("blur_amount",4); }
+    static boolean blur() { return bool("blur",false); }
+    static boolean slide() { return bool("slide",true); }
+    static boolean glow() { return bool("glow",true); }
+    private static boolean bool(String key,boolean fallback){return prefs==null?fallback:prefs.getBoolean(key,fallback);}
+    private static int number(String key,int fallback){return prefs==null?fallback:prefs.getInt(key,fallback);}
+    private static void changed(){GlassController.refreshAll();GlassBridge.refreshBottomRoom();}
     private static void set(String key, boolean value) {
-        prefs.edit().putBoolean(key,value).apply(); GlassController.refreshAll();
+        prefs.edit().putBoolean(key,value).apply(); changed();
     }
     private static void set(String key, int value) {
-        prefs.edit().putInt(key,value).apply(); GlassController.refreshAll();
+        prefs.edit().putInt(key,value).apply(); changed();
     }
     private static void add(Fragment f) {
         try { addUnchecked(f); } catch (RuntimeException | LinkageError e) { android.util.Log.w("KrakenGlass","Settings entry unavailable",e); }
@@ -50,13 +66,94 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         PreferenceFragment fragment=(PreferenceFragment)f;
         PreferenceScreen screen=fragment.getPreferenceScreen();
         if (screen==null || screen.findPreference(KEY)!=null) return;
-        Preference row=new Preference(fragment.getActivity());
-        row.setKey(KEY);
-        row.setTitle("Kraken Liquid Glass");
-        row.setSummary("Floating navigation, optical effects and size");
-        row.setOrder(Integer.MAX_VALUE-100);
-        row.setOnPreferenceClickListener(p -> { show(fragment.getActivity()); return true; });
-        screen.addPreference(row);
+        Activity activity=fragment.getActivity(); if(activity==null)return;
+        PreferenceScreen page=fragment.getPreferenceManager().createPreferenceScreen(activity);
+        page.setKey(KEY);page.setTitle("Kraken Liquid Glass");
+        page.setSummary("Floating navigation, optical effects and gestures");
+        page.setIcon(new GlassIcon(activity));
+        page.setOrder(Integer.MAX_VALUE-100);
+        screen.addPreference(page);
+        populate(page,activity);
+    }
+    private static void populate(PreferenceScreen page,Context a){
+        page.removeAll();
+        SwitchPreference master=toggle(page,a,"Enable Liquid Glass","enabled",false);
+        PreferenceCategory gestures=category(page,a,"Navigation");
+        toggle(gestures,a,"Slide to change tabs","slide",true);
+        slider(gestures,a,"Navigation size","%",75,100,"size",88);
+        slider(gestures,a,"Bar width","%",80,100,"width",92);
+        slider(gestures,a,"Bottom clearance"," dp",0,40,"gap",16);
+        slider(gestures,a,"Corner roundness","%",30,100,"rounding",100);
+        PreferenceCategory optical=category(page,a,"Optical effects");
+        toggle(optical,a,"Icon contrast glow","glow",true);
+        toggle(optical,a,"Chromatic aberration","chromatic",true);
+        slider(optical,a,"Refraction strength","%",0,150,"strength",100);
+        SwitchPreference blur=toggle(optical,a,"Blur backdrop","blur",false);
+        SliderPreference amount=slider(optical,a,"Blur amount"," dp",1,20,"blur_amount",4);
+        Runnable update=()->{gestures.setEnabled(enabled());optical.setEnabled(enabled());amount.setEnabled(enabled()&&blur());};
+        master.setOnPreferenceChangeListener((p,v)->{set("enabled",(Boolean)v);update.run();return true;});
+        blur.setOnPreferenceChangeListener((p,v)->{set("blur",(Boolean)v);update.run();return true;});
+        update.run();
+        Preference reset=new Preference(a);reset.setTitle("Reset customizations");
+        reset.setSummary("Restore default optical and navigation values");
+        reset.setOnPreferenceClickListener(p->{
+            boolean on=enabled();prefs.edit().clear().putBoolean("enabled",on).apply();
+            changed();populate(page,a);return true;
+        });page.addPreference(reset);
+    }
+    private static PreferenceCategory category(PreferenceScreen screen,Context c,String title){
+        PreferenceCategory category=new PreferenceCategory(c);category.setTitle(title);screen.addPreference(category);return category;
+    }
+    private static SwitchPreference toggle(android.preference.PreferenceGroup group,Context c,String title,String key,boolean fallback){
+        SwitchPreference p=new SwitchPreference(c);p.setTitle(title);p.setKey("kraken_"+key);p.setPersistent(false);
+        p.setChecked(bool(key,fallback));
+        p.setOnPreferenceChangeListener((pref,v)->{set(key,(Boolean)v);return true;});
+        group.addPreference(p);return p;
+    }
+    private static SliderPreference slider(android.preference.PreferenceGroup group,Context c,String title,String unit,int min,int max,String key,int fallback){
+        SliderPreference p=new SliderPreference(c,title,unit,min,max,key,fallback);group.addPreference(p);return p;
+    }
+    private static final class SliderPreference extends Preference{
+        final String title,unit,key;final int min,max,fallback;
+        SliderPreference(Context c,String title,String unit,int min,int max,String key,int fallback){
+            super(c);this.title=title;this.unit=unit;this.min=min;this.max=max;this.key=key;this.fallback=fallback;
+            setKey("kraken_"+key);setPersistent(false);setSelectable(false);
+        }
+        @Override protected View onCreateView(ViewGroup parent){
+            Context c=getContext();LinearLayout layout=new LinearLayout(c);layout.setOrientation(LinearLayout.VERTICAL);
+            layout.setPadding(dp(c,20),dp(c,12),dp(c,20),dp(c,8));
+            TextView label=new TextView(c);label.setTextSize(16);layout.addView(label);
+            SeekBar seek=new SeekBar(c);layout.addView(seek);return layout;
+        }
+        @Override protected void onBindView(View view){
+            super.onBindView(view);
+            LinearLayout layout=(LinearLayout)view;TextView label=(TextView)layout.getChildAt(0);SeekBar seek=(SeekBar)layout.getChildAt(1);
+            int value=number(key,fallback);label.setText(title+": "+value+unit);
+            seek.setOnSeekBarChangeListener(null);seek.setMax(max-min);seek.setProgress(Math.max(0,Math.min(max-min,value-min)));
+            seek.setEnabled(isEnabled());label.setEnabled(isEnabled());
+            seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+                public void onProgressChanged(SeekBar s,int p,boolean user){label.setText(title+": "+(p+min)+unit);if(user)prefs.edit().putInt(key,p+min).apply();}
+                public void onStartTrackingTouch(SeekBar s){}
+                public void onStopTrackingTouch(SeekBar s){changed();}
+            });
+        }
+    }
+    private static final class GlassIcon extends Drawable{
+        final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);final int size;
+        GlassIcon(Context c){size=dp(c,32);}
+        @Override public int getIntrinsicWidth(){return size;}
+        @Override public int getIntrinsicHeight(){return size;}
+        @Override public void draw(Canvas canvas){
+            RectF r=new RectF(getBounds());float unit=r.width()/32f;r.inset(unit*2,unit*7);
+            paint.setStyle(Paint.Style.FILL);paint.setColor(0xff526a8e);canvas.drawRoundRect(r,r.height()/2,r.height()/2,paint);
+            RectF pill=new RectF(r);pill.inset(unit*2,unit*2);pill.right=pill.left+pill.height();
+            paint.setColor(0xffc5e6fa);canvas.drawRoundRect(pill,pill.height()/2,pill.height()/2,paint);
+            paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(unit);paint.setColor(0xffa5d6ec);
+            canvas.drawRoundRect(r,r.height()/2,r.height()/2,paint);paint.setStyle(Paint.Style.FILL);
+        }
+        @Override public void setAlpha(int a){paint.setAlpha(a);}
+        @Override public void setColorFilter(ColorFilter cf){paint.setColorFilter(cf);}
+        @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
     }
     private static void scan(FragmentManager fm,int depth) {
         if (depth>4) return;
@@ -81,52 +178,4 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
     @Override public void onActivitySaveInstanceState(Activity a,Bundle b) {}
     @Override public void onActivityDestroyed(Activity a) {}
     private static int dp(Context c,int n) { return Math.round(n*c.getResources().getDisplayMetrics().density); }
-    private static void show(Activity a) {
-        if(a==null || a.isFinishing()) return;
-        LinearLayout panel=new LinearLayout(a);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(a,24),dp(a,8),dp(a,24),dp(a,16));
-        Switch enable=new Switch(a);
-        enable.setText("Enable Liquid Glass");
-        enable.setChecked(enabled());
-        panel.addView(enable);
-        Switch chroma=new Switch(a);
-        chroma.setText("Chromatic aberration");
-        chroma.setChecked(chromatic());
-        panel.addView(chroma);
-        SeekBar scale=slider(a,panel,"Navigation size","%",75,100,size(),"size");
-        SeekBar clearance=slider(a,panel,"Bottom clearance"," dp",0,40,gap(),"gap");
-        Runnable state=() -> {
-            chroma.setEnabled(enable.isChecked());
-            scale.setEnabled(enable.isChecked());
-            clearance.setEnabled(enable.isChecked());
-        };
-        enable.setOnCheckedChangeListener((v,b)->{set("enabled",b);state.run();});
-        chroma.setOnCheckedChangeListener((v,b)->set("chromatic",b));
-        state.run();
-        TextView note=new TextView(a);
-        note.setText("Disable Morphe's original Glass navigation bar before enabling Kraken. Changes apply when you return to YouTube.");
-        note.setPadding(0,dp(a,12),0,0);
-        panel.addView(note);
-        ScrollView scroll=new ScrollView(a); scroll.addView(panel);
-        new AlertDialog.Builder(a).setTitle("Kraken Liquid Glass").setView(scroll)
-                .setNeutralButton("Reset",(d,w)-> {set("size",88);set("gap",16);set("chromatic",true);})
-                .setPositiveButton("Done",null).show();
-    }
-    private static SeekBar slider(Context a,LinearLayout panel,String title,String unit,int min,int max,int value,String key) {
-        TextView label=new TextView(a);
-        label.setPadding(0,dp(a,16),0,0);
-        label.setText(title+": "+value+unit);
-        panel.addView(label);
-        SeekBar seek=new SeekBar(a); seek.setMax(max-min);
-        seek.setProgress(value-min); panel.addView(seek);
-        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar s,int p,boolean user) {
-                label.setText(title+": "+(p+min)+unit); if(user) set(key,p+min);
-            }
-            public void onStartTrackingTouch(SeekBar s) {}
-            public void onStopTrackingTouch(SeekBar s) {}
-        });
-        return seek;
-    }
 }
