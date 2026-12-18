@@ -58,7 +58,9 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     private boolean dragging, shorts, modal;
     private long recoveryUntil;
     private boolean recoverShorts;
-    private float recoverAlpha=1f,recoverY;
+    private float recoverAlpha=1f,recoverY,containerY,containerAlpha;
+    private long lastShortsBar;
+    private WeakReference<View> savedRoot=new WeakReference<>(null);
     private WeakReference<View> recoverContainer=new WeakReference<>(null);
     private float normalTabHeight;
     private boolean retryPosted;
@@ -347,27 +349,30 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             boolean previousModal=modal;
             View currentRoot=bar.getRootView();
             modal=PanelGlass.inspect(currentRoot);
-            if(!modal&&recoverShorts&&SystemClock.uptimeMillis()<recoveryUntil
-                    &&PlayerClearance.isShorts(currentRoot,bar)&&bar.isAttachedToWindow()){
-                // The native Shorts comments pane can leave its old pivot hidden.
-                // Restore only the same bar that was shown before that pane opened.
+            long now=SystemClock.uptimeMillis();
+            boolean recent=lastShortsBar!=0&&now-lastShortsBar<1500&&savedRoot.get()==currentRoot;
+            if(now>=recoveryUntil)recoverShorts=false;
+            if(!modal&&recent&&!recoverShorts&&(!bar.isShown()||bar.getAlpha()==0f||bar.getTranslationY()>recoverY+bar.getHeight()*0.35f)&&PlayerClearance.isShorts(currentRoot,bar)){
+                recoverShorts=true;recoveryUntil=now+3000;
+            }
+            if(!modal&&recoverShorts&&now<recoveryUntil&&savedRoot.get()==currentRoot
+                    &&bar.isAttachedToWindow()&&currentRoot.hasWindowFocus()
+                    &&(PlayerClearance.isShorts(currentRoot,bar)||previousModal||recent)){
                 View container=recoverContainer.get();
-                if(container!=null&&container.getRootView()==currentRoot&&container.getVisibility()!=View.VISIBLE)
-                    container.setVisibility(View.VISIBLE);
+                if(container!=null&&container.getRootView()==currentRoot){
+                    if(container.getVisibility()!=View.VISIBLE)container.setVisibility(View.VISIBLE);
+                    if(container.getAlpha()<0.05f)container.setAlpha(containerAlpha);
+                    if(container.getTranslationY()>containerY+bar.getHeight()*0.35f)container.setTranslationY(containerY);
+                }
                 if(bar.getVisibility()!=View.VISIBLE)bar.setVisibility(View.VISIBLE);
-                if(bar.getAlpha()<0.05f)bar.setAlpha(Math.max(0.1f,recoverAlpha));
-                if(bar.getTranslationY()>bar.getHeight()*0.35f)bar.setTranslationY(recoverY);
+                if(bar.getAlpha()<0.05f&&(!active||Math.abs(bar.getAlpha()-NATIVE_ALPHA)>0.0001f))
+                    bar.setAlpha(recoverAlpha);
+                if(bar.getTranslationY()>recoverY+bar.getHeight()*0.35f)bar.setTranslationY(recoverY);
             }
             if(modal){
                 // Give the native sheet ownership of visibility during its transition.
                 if(!previousModal){
-                    recoverShorts=shorts&&active&&bar.isAttachedToWindow();
-                    if(recoverShorts){
-                        recoverAlpha=baseAlpha;recoverY=baseY;
-                        int id=bar.getResources().getIdentifier("bottom_bar_container","id",bar.getContext().getPackageName());
-                        View container=id==0?null:currentRoot.findViewById(id);
-                        recoverContainer=new WeakReference<>(container!=null&&container.isShown()?container:null);
-                    }
+                    recoverShorts=recent||recoverShorts&&now<recoveryUntil;
                     if(active&&Math.abs(bar.getAlpha()-NATIVE_ALPHA)<0.0001f)bar.setAlpha(baseAlpha);
                     pressed=false;dragging=false;dragWindowX=Float.NaN;shieldOwned=false;
                     if(shield!=null)shield.setVisibility(View.INVISIBLE);
@@ -378,6 +383,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 return true;
             }
             if(previousModal){
+                if(recoverShorts)lastShortsBar=now;
                 if(active&&Math.abs(bar.getAlpha()-NATIVE_ALPHA)<0.0001f)bar.setAlpha(baseAlpha);
                 restore();recoveryUntil=SystemClock.uptimeMillis()+3000;
             }
@@ -388,6 +394,19 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             root=next;
             shorts=PlayerClearance.isShorts(root,bar);GlassBridge.setShortsActive(shorts);
             if(!position()){restore();retryVisibility();return true;}
+            if(shorts&&baseAlpha>=0.05f){
+                if(savedRoot.get()!=root||recoverContainer.get()==null||!recoverContainer.get().isAttachedToWindow()){
+                    savedRoot=new WeakReference<>(root);
+                    int id=bar.getResources().getIdentifier("bottom_bar_container","id",bar.getContext().getPackageName());
+                    View container=id==0?null:root.findViewById(id);
+                    recoverContainer=new WeakReference<>(container==bar?null:container);
+                }
+                View container=recoverContainer.get();
+                if(container==null||container.getAlpha()>=0.05f){
+                    if(container!=null){containerAlpha=container.getAlpha();containerY=container.getTranslationY();}
+                    lastShortsBar=now;recoverAlpha=baseAlpha;recoverY=baseY;
+                }
+            }
             if(glass==null){glass=new GlassOverlay(this);root.getOverlay().add(glass);}
             ensureShield();
             if(shield!=null)shield.setVisibility(modal?View.INVISIBLE:View.VISIBLE);

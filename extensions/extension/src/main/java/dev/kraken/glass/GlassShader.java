@@ -110,8 +110,8 @@ final class GlassShader {
         " half4 src=scene.eval(p); float3 rgb=float3(src.rgb)/max(float(src.a),0.001);\n"+
         " float2 votes=vote(float2(0.045,0.18))+vote(float2(0.955,0.18))+vote(float2(0.045,0.49))+vote(float2(0.955,0.49))+vote(float2(0.045,0.81))+vote(float2(0.955,0.81));\n"+
         " float isDark=abs(votes.x)>0.6?step(0.0,votes.x):dark; float surfacePresent=smoothstep(1.5,3.5,votes.y);\n"+
-        " float lo=min(rgb.r,min(rgb.g,rgb.b)); float hi=max(rgb.r,max(rgb.g,rgb.b)); float neutral=1.0-smoothstep(0.025,0.12,hi-lo);\n"+
-        " float key=mix(smoothstep(0.80,0.97,lo),1.0-smoothstep(0.025,0.20,hi),isDark)*neutral*surfacePresent;\n"+
+        " float lo=min(rgb.r,min(rgb.g,rgb.b)); float hi=max(rgb.r,max(rgb.g,rgb.b)); float neutral=1.0-smoothstep(0.045,0.14,hi-lo);\n"+
+        " float key=mix(smoothstep(0.80,0.97,lo),1.0-smoothstep(0.145,0.27,hi),isDark)*neutral*surfacePresent;\n"+
         " float2 h=size*0.5; float r=min(radius,min(h.x,h.y)); float2 d=p-h; float2 q=abs(d)-(h-r); float e=length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;\n"+
         " float alpha=clamp(0.5-e,0.0,1.0); if(alpha<=0.0)return half4(0.0);\n"+
         " float2 n=sign(d)*max(q,0.0); if(length(n)<0.001)n=q.x>q.y?float2(sign(d.x),0.0):float2(0.0,sign(d.y)); n=n/max(length(n),0.001);\n"+
@@ -119,7 +119,7 @@ final class GlassShader {
         " float profile=mix(1.0-sqrt(max(0.0,t*(2.0-t))),pow(1.0-t,1.6),0.52); float bend=min(18.0*density,depth*0.92*strengthScale*profile);\n"+
         " float2 samplePos=p-n*bend; half3 c=sampleBackdrop(samplePos); if(chromatic>0.5&&bend>0.25){float2 delta=n*min(1.2,bend*0.035); c=mix(c,half3(sampleBackdrop(samplePos+delta).r,c.g,sampleBackdrop(samplePos-delta).b),half(0.35));}\n"+
         " float lum=dot(float3(c),float3(0.2126,0.7152,0.0722)); half3 tint=mix(half3(0.97,0.98,0.99),half3(0.045,0.05,0.065),half(isDark));\n"+
-        " float tintWeight=clamp(mix(max(opacity,0.49)+0.21*(1.0-lum),opacity+0.14*lum,isDark),0.0,0.90); c=mix(c,tint,half(tintWeight));\n"+
+        " float tintWeight=clamp(mix(max(opacity,0.49)+0.21*(1.0-lum),max(opacity,0.39)+0.20*lum,isDark),0.0,0.90); c=mix(c,tint,half(tintWeight));\n"+
         " float edge=clamp(1.0+e/max(1.3*density,1.0),0.0,1.0); float bevel=clamp(1.0+e/max(5.0*density,1.0),0.0,1.0); float highlight=max(dot(n,float2(-0.707,-0.707)),0.0);\n"+
         " half3 glass=mix(c,half3(0.14,0.16,0.20),half(bevel*bevel*0.10*(1.0-isDark)));\n"+
         " glass=mix(glass,half3(0.96,0.97,1.0),half(edge*(0.24+0.38*highlight)+bevel*bevel*(0.04+0.08*highlight)));\n"+
@@ -133,4 +133,3 @@ final class GlassShader {
         "float2 dx=float2(halo,0.0); float2 dy=float2(0.0,halo); half4 neighbor=scene.eval(uv+dx); half4 other=scene.eval(uv-dx); if(other.a>neighbor.a)neighbor=other; other=scene.eval(uv+dy); if(other.a>neighbor.a)neighbor=other; other=scene.eval(uv-dy); if(other.a>neighbor.a)neighbor=other; half a=neighbor.a; "+
         "half edge=half(clamp(float(a)*strength,0.0,1.0))*(half(1.0)-orig.a); float lum=dot(float3(neighbor.rgb)/max(float(a),0.001),float3(0.2126,0.7152,0.0722)); half3 color=mix(half3(1.0),half3(0.0),half(step(0.45,lum))); return orig+half4(color*edge,edge);}";
 }
-

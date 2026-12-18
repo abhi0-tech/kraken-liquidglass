@@ -41,7 +41,8 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private static final WeakHashMap<View,PanelGlass> byHost=new WeakHashMap<>();
     private static final String[] SHEETS={"design_bottom_sheet","bottom_sheet_container",
         "bottom_sheet_modal_container_contents","rounded_corners_bottom_sheet","share_panel",
-        "share_panel_container","unified_share_panel","player_settings_menu","bottom_sheet_contents"};
+        "share_panel_container","unified_share_panel","player_settings_menu","bottom_sheet_contents",
+        "engagement_panel","engagement_panel_content","engagement_panel_wrapper"};
     private final WeakReference<View> target;
     private Frame frame;
     private VideoFrame videoFrame;
@@ -274,7 +275,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             if(!(v instanceof ViewGroup)||!actuallyVisible(v))continue;
             if(validSurface(v,root))return innerSurface(v);
             // Android's bounded sheet may live inside a full-window share wrapper.
-            if(name.equals("unified_share_panel")){
+            if(name.equals("unified_share_panel")||name.startsWith("engagement_panel")){
                 View inner=boundedChild((ViewGroup)v,root,0);
                 if(inner!=null)return innerSurface(inner);
             }
@@ -284,7 +285,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private static boolean validSurface(View v,View root){
         Rect r=new Rect();
         return v.getGlobalVisibleRect(r)&&r.height()>48*v.getResources().getDisplayMetrics().density
-            &&v.getHeight()<root.getHeight()*0.94f&&v.getWidth()>root.getWidth()*0.35f;
+            &&(v.getHeight()<root.getHeight()*0.94f||isEngagement(v)&&r.height()<root.getHeight()*0.94f)&&v.getWidth()>root.getWidth()*0.35f;
     }
     private static View boundedChild(ViewGroup group,View root,int depth){
         if(depth>5)return null;
@@ -333,7 +334,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     }
     private static boolean install(View v,View host){
         if(!enabled()||v==host||!v.isAttachedToWindow()||!v.isHardwareAccelerated()||v.getWidth()<80||v.getHeight()<48)return false;
-        if(v.getHeight()>host.getHeight()*0.94f)return false;
+        if(v.getHeight()>host.getHeight()*0.94f&&!isEngagement(v))return false;
         PanelGlass previous=byHost.get(host);
         if(previous!=null){
             View old=previous.target.get();
@@ -417,7 +418,29 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         }
         return found;
     }
+    private static boolean isEngagement(View v){
+        for(View node=v;node!=null;){
+            if(node.getId()>0)try{
+                if(node.getResources().getResourceEntryName(node.getId()).startsWith("engagement_panel"))return true;
+            }catch(android.content.res.Resources.NotFoundException ignored){}
+            ViewParent p=node.getParent();node=p instanceof View?(View)p:null;
+        }
+        return false;
+    }
+    private static boolean paintedContent(View v,int depth){
+        if(v.getClass().getName().contains("Litho"))return true;
+        if(depth<7&&v instanceof ViewGroup){
+            ViewGroup g=(ViewGroup)v;
+            for(int i=0;i<g.getChildCount();i++){
+                View child=g.getChildAt(i);
+                if(child.isShown()&&paintedContent(child,depth+1))return true;
+            }
+        }
+        return false;
+    }
     private void attachNativeBackground(View v){
+        // Keep baked surface pixels for the compositor's foreground mask.
+        if(isEngagement(v)||paintedContent(v,0))return;
         // Prefer replacing a real native panel drawable. No RenderEffect is
         // applied to glyphs/icons in this path, including white share-app logos.
         boolean found=visibleBackground(v);
