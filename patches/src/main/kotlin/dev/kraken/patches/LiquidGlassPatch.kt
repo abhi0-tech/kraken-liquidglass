@@ -36,8 +36,8 @@ private object PivotTouch : Fingerprint(
 
 @Suppress("unused")
 val liquidGlassPatch = patch(
-    name = "Kraken Liquid Glass navigation (prototype)",
-    description = "Refractive floating navigation, spring indicator and battery-saver fallback. Android 13+; disable the existing Glass navigation bar setting.",
+    name = "Kraken Liquid Glass navigation",
+    description = "Messages V19.5 optics, spring lift and icon refraction. Runtime settings are off by default. Android 13+; disable the existing Glass navigation bar setting.",
     default = false
 ) {
     compatibleWith(
@@ -87,3 +87,4 @@ val liquidGlassPatch = patch(
         )
     }
 }
+

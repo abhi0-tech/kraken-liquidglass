@@ -1,4 +1,4 @@
-# Kraken Liquid Glass — v0.1.1 source prototype
+# Kraken Liquid Glass — v0.2.0 source
 
 Standalone design patch for use alongside the official patch source in Morphe Manager.
 Not affiliated with the Morphe project.
@@ -12,12 +12,12 @@ Not affiliated with the Morphe project.
 ## Implementation
 - Own unique extension namespace, no dependency on Morphe runtime classes.
 - Hooks all native PivotBar constructor returns by exact class, with optional selection and touch dispatcher hooks. No changes to touch return values, actions, account or playback code.
-- Records intersecting, lower-z native view siblings into a RenderNode and applies an original AGSL rounded refraction lens. Selected pill has a second lens. Native icons and labels remain on top.
-- Full mode: 2 physical-pixel sample offsets, channel dispersion, rim illumination, spring slide and press lift/expansion.
-- Android system power saver: 5 physical-pixel sample offsets, no refraction, dispersion, lift or expansion; fixed resting-size pill slides horizontally.
+- Records intersecting lower-z native view siblings into a padded RenderNode and applies the Kraken Messages V19.5 AGSL lens. The independent foreground shader refracts the native tab container during lift.
+- Full mode: 2 physical-pixel blur, optional channel dispersion, rim illumination, spring slide and press lift/expansion.
+- Android system power saver: 5 physical-pixel blur, no refraction, dispersion, lift or expansion; fixed resting-size pill slides horizontally.
 - Does not intentionally sample protected video surfaces; SurfaceView pixels and layers that are not behind the bar are not available.
 - Older Android, unsupported nav rails and renderer errors fall back to stock.
-- No runtime toggle in this prototype. Turn the patch off and repatch to restore stock. App-internal toggle, exact original Messages tint and drag-to-switch semantics remain future work.
+- Morphe settings → Kraken Liquid Glass opens the master switch (off by default), chromatic aberration, size (75–100%, default 88%), and bottom clearance (0–40 dp, default 16 dp).
 
 ## Build locally
 Install JDK 21 (as used by the template), Android SDK using the currently required compile platform from the Morphe Gradle plugin, and set ANDROID_HOME. Internet access to Gradle, Gradle Plugin Portal, Google and Maven Central is required.
@@ -40,7 +40,7 @@ GitHub Actions compiles the MPP and uploads a test artifact. v0.1.0 compiled but
 6. Install on a spare/test profile if possible. Test home, Shorts, subscriptions, create, You, hiding bar, mini-player, full-screen, gesture nav, 3-button nav, light/dark, rotation, power saver, scrolling, touch cancel, and existing hide/reorder options.
 7. Confirm actual scrolling feed details refract through the glass; a uniform fill is not proof of backdrop sampling. Confirm no duplicate or ghosted labels. Capture logs via adb logcat -s KrakenGlass.
 8. Flip Android battery saver while animating: no lift/expansion or chromatic shift may remain. Check frame pacing and restore stock on errors.
-9. Repatch with Kraken disabled for stock appearance.
+9. Turn off Kraken in Morphe settings to restore stock appearance without repatching.
 
 ## Known risks before first device test
 - A/B UI variants can present different hierarchy, clipping or opaque container backgrounds. It is not yet verified that the native feed extends behind PivotBar in every state.
@@ -48,7 +48,7 @@ GitHub Actions compiles the MPP and uploads a test artifact. v0.1.0 compiled but
 - Capture order approximates native drawing order from child order and Z; custom child order, transformations and clipping may need adaptation.
 - The renderer attempts region-constrained hardware drawing but does not guarantee video content, perfect frame synchronization or zero jank. RenderEffect wrappers are recreated when uniforms update, and need profiling.
 - Drag moves the visual selector only while native scrolling/taps are left intact. Releasing a drag does not inject synthetic tab clicks.
-- Full runtime setting, exact V19.5 shader port and tested compatibility are not completed.
+- Runtime settings and the Messages V19.5 shader port are implemented but require on-device verification. The native five-tab geometry is scaled rather than identical to the Messages tab layout.
 
 ## Upstream references
 - https://github.com/MorpheApp/morphe-patches/tree/v2.6.0
@@ -56,3 +56,4 @@ GitHub Actions compiles the MPP and uploads a test artifact. v0.1.0 compiled but
 - https://github.com/MorpheApp/morphe-manager/blob/main/docs/patching-expert-mode.md
 
 The Gradle build scaffold derives from the GPLv3 Morphe patches template. The included LICENSE and NOTICE apply; original Kraken rendering code is authored for this project.
+
