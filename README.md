@@ -1,4 +1,4 @@
-# Kraken Liquid Glass — v0.3.3 source
+# Kraken Liquid Glass — v0.3.4 source
 
 Standalone design patch for use alongside the official patch source in Morphe Manager.
 Not affiliated with the Morphe project.
@@ -11,7 +11,7 @@ Not affiliated with the Morphe project.
 
 ## Implementation
 - Own unique extension namespace, no dependency on Morphe runtime classes.
-- Hooks all native PivotBar constructor returns by exact class, with selection and touch-dispatch hooks. The optional drag gesture consumes its own motion sequence; taps and drags invoke native tab click listeners. Native bottom-UI publisher reserves extra room for the floating bar. A transparent decor input view claims only gestures beginning within the actual rounded glass capsule or animated pill; outside touches continue normally. The vertical padding is 9 dp per side before scaling and the selection uses a wider aspect ratio than its tab slot without moving native hit targets.
+- Hooks all native PivotBar constructor returns by exact class, with selection and touch-dispatch hooks. The optional drag gesture consumes its own motion sequence; taps and drags invoke native tab click listeners. Native bottom-UI publisher reserves extra room for the floating bar. A transparent decor input view claims only gestures beginning within the actual rounded glass capsule or animated pill; outside touches continue normally. The vertical padding is 6 dp per side before scaling and the selection uses a wider aspect ratio than its tab slot without moving native hit targets.
 - APK inspection confirmed PivotBar extends HorizontalScrollView and hosts a LinearLayout of native buttons. v0.2.1 records intersecting lower-z native siblings in absolute window coordinates, with a padded RenderNode and zero-offset shader coordinates. A decor overlay composites the Messages V19.5 lens and independently recorded native tab foreground to avoid scroll-view clipping.
 - Full mode: optional configurable blur, optional channel dispersion, rim illumination, spring slide and press lift/expansion.
 - Android system power saver: 5 physical-pixel blur, no refraction, dispersion, lift or expansion; fixed resting-size pill slides horizontally.
@@ -22,6 +22,8 @@ Not affiliated with the Morphe project.
 - v0.3.2 directly registers the Shorts fragment root and adds bottom clearance, shifts the docked mini-player above the capsule and lifted selector, replays native touch for slide selection, and insets the settings dialog below system bars. Contrast glow is composited before the icon refraction pass.
 
 - v0.3.3 replaces synthetic tap replay with direct native tab listeners, uses the same window-space matrix for each icon and hit target, centers the selected capsule over its glyph, and uses reference 17/27 slide and 20 lift rates with independently damped leading/trailing edges and elastic stretch. A touch starting outside the glass is not claimed.
+
+- v0.3.4 replaces the mini-player translation with Morphe’s coordinated miniplayer bounds setter, and adjusts Shorts through its native margin callbacks instead of padding the root. The navbar is slimmer, the pill still covers the tab, and light mode uses a restrained contrast halo with a brighter lens. The settings entry uses a theme-tinted 24 dp stencil from design/kraken-settings.svg.
 
 ## Build locally
 Install JDK 21 (as used by the template), Android SDK using the currently required compile platform from the Morphe Gradle plugin, and set ANDROID_HOME. Internet access to Gradle, Gradle Plugin Portal, Google and Maven Central is required.

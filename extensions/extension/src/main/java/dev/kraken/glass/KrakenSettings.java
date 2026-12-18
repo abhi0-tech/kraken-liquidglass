@@ -175,21 +175,36 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
             });
         }
     }
+    /** Theme-tinted vector stencil, matching design/kraken-settings.svg. */
     private static final class GlassIcon extends Drawable{
         final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);final int size;
-        GlassIcon(Context c){size=dp(c,32);}
+        GlassIcon(Context c){
+            size=dp(c,24);
+            android.util.TypedValue attr=new android.util.TypedValue();
+            boolean dark=(c.getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES;
+            int color=dark?0xffdedede:0xff444444;
+            if(c.getTheme().resolveAttribute(android.R.attr.colorControlNormal,attr,true)){
+                try{color=attr.resourceId!=0?c.getColorStateList(attr.resourceId).getDefaultColor():attr.data;}
+                catch(RuntimeException ignored){}
+            }
+            paint.setColor(color);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.7f);
+            paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);
+        }
         @Override public int getIntrinsicWidth(){return size;}
         @Override public int getIntrinsicHeight(){return size;}
         @Override public void draw(Canvas canvas){
-            RectF r=new RectF(getBounds());float unit=r.width()/32f;r.inset(unit*2,unit*7);
-            paint.setStyle(Paint.Style.FILL);paint.setColor(0xff526a8e);canvas.drawRoundRect(r,r.height()/2,r.height()/2,paint);
-            RectF pill=new RectF(r);pill.inset(unit*2,unit*2);pill.right=pill.left+pill.height();
-            paint.setColor(0xffc5e6fa);canvas.drawRoundRect(pill,pill.height()/2,pill.height()/2,paint);
-            paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(unit);paint.setColor(0xffa5d6ec);
-            canvas.drawRoundRect(r,r.height()/2,r.height()/2,paint);paint.setStyle(Paint.Style.FILL);
+            android.graphics.Rect bounds=getBounds();
+            float scale=Math.min(bounds.width(),bounds.height())/24f;
+            int save=canvas.save();
+            canvas.translate(bounds.exactCenterX()-12*scale,bounds.exactCenterY()-12*scale);
+            canvas.scale(scale,scale);
+            canvas.drawRoundRect(2,7,22,17,5,5,paint);
+            canvas.drawRoundRect(4.5f,9.5f,13,14.5f,2.5f,2.5f,paint);
+            canvas.drawLine(16,12,19,12,paint);
+            canvas.restoreToCount(save);
         }
-        @Override public void setAlpha(int a){paint.setAlpha(a);}
-        @Override public void setColorFilter(ColorFilter cf){paint.setColorFilter(cf);}
+        @Override public void setAlpha(int a){paint.setAlpha(a);invalidateSelf();}
+        @Override public void setColorFilter(ColorFilter cf){paint.setColorFilter(cf);invalidateSelf();}
         @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
     }
     private static void scan(FragmentManager fm,int depth) {

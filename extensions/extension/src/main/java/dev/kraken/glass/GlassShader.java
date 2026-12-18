@@ -55,7 +55,7 @@ final class GlassShader {
         " half3 c;\n" +
         " if(frost>0.5) { c=scene.eval(p+float2(pad,pad)).rgb; c=mix(c,tint,half(mix(0.38,0.52,dark))); c=rimLight(c,p,bounds,e,0.46); return half4(c*half(a),half(a)); }\n" +
         " c=optical(p,bounds,e,0.39,0.039);\n" +
-        " c=mix(c,tint,half(mix(0.15,0.25,dark)));\n" +
+        " c=mix(c,tint,half(mix(0.33,0.25,dark)));\n" +
         " c=rimLight(c,p,bounds,e,0.68);\n" +
         " return half4(c*half(a),half(a));\n" +
         "}\n" +
@@ -79,7 +79,7 @@ final class GlassShader {
         "   float2 delta=n*bend*0.12*lift*chromatic;\n" +
         "   half3 lifted=half3(0.0); if(lift>0.003) { if(chromatic>0.5) lifted=half3(underAt(q+delta).r,underAt(q).g,underAt(q-delta).b); else lifted=underAt(q); }\n" +
         "   half3 rest=optical(p,pill,pe,0.105,0.0);\n" +
-        "   rest=mix(rest,tint,half(mix(0.24,0.31,dark)));\n" +
+        "   rest=mix(rest,tint,half(mix(0.31,0.31,dark)));\n" +
         "   rest=mix(rest,mix(half3(0.50),half3(0.78),half(dark)),half(0.12));\n" +
         "   half3 pc=mix(rest,lifted,half(lift));\n" +
         "   pc=mix(pc,tint,half(0.06*lift));\n" +
@@ -96,8 +96,8 @@ final class GlassShader {
         " float2 p=uv-float2(pad); float2 h=max((pill.zw-pill.xy)*0.5,float2(0.01)); float r=min(h.x,h.y)*roundness; float2 d=p-(pill.xy+pill.zw)*0.5; float2 q=d-clamp(d,-(h-r),h-r); float len=length(q); float e=len-r;\n" +
         " if(e>=0.0) return orig; float2 n=q/max(len,0.001); float x=clamp(-e/max(r*0.68,1.0),0.0,1.0); float bend=r*(0.105+0.4125*lift)*strengthScale*(1.0-sqrt(max(0.0,x*(2.0-x)))); float mask=clamp(-e/2.0,0.0,1.0)*lift; float2 pos=uv-n*bend; float2 delta=n*bend*0.12*chromatic; half4 gg=scene.eval(pos); half4 refr=gg; if(chromatic>0.5) { half4 rr=scene.eval(pos+delta); half4 bb=scene.eval(pos-delta); half a=max(rr.a,max(gg.a,bb.a)); refr=half4(min(half3(rr.r,gg.g,bb.b),half3(a)),a); } return mix(orig,refr,half(mask)); }";
     static final String GLOW =
-        "uniform shader scene; uniform float halo;\n"+
+        "uniform shader scene; uniform float halo; uniform float strength;\n"+
         "half4 main(float2 uv){half4 orig=scene.eval(uv); if(orig.a>=0.98 || halo<=0.0) return orig; "+
         "float2 dx=float2(halo,0.0); float2 dy=float2(0.0,halo); half4 neighbor=scene.eval(uv+dx); half4 other=scene.eval(uv-dx); if(other.a>neighbor.a)neighbor=other; other=scene.eval(uv+dy); if(other.a>neighbor.a)neighbor=other; other=scene.eval(uv-dy); if(other.a>neighbor.a)neighbor=other; half a=neighbor.a; "+
-        "half edge=half(clamp(float(a)*0.80,0.0,1.0))*(half(1.0)-orig.a); float lum=dot(float3(neighbor.rgb)/max(float(a),0.001),float3(0.2126,0.7152,0.0722)); half3 color=mix(half3(1.0),half3(0.0),half(step(0.45,lum))); return orig+half4(color*edge,edge);}";
+        "half edge=half(clamp(float(a)*strength,0.0,1.0))*(half(1.0)-orig.a); float lum=dot(float3(neighbor.rgb)/max(float(a),0.001),float3(0.2126,0.7152,0.0722)); half3 color=mix(half3(1.0),half3(0.0),half(step(0.45,lum))); return orig+half4(color*edge,edge);}";
 }

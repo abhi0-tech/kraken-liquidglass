@@ -28,6 +28,8 @@ public final class GlassBridge {
         catch (RuntimeException | LinkageError e) { Log.w("KrakenGlass", "Touch hook failed", e); return false; }
     }
     public static void shortsRoot(View view){if(Build.VERSION.SDK_INT>=33)PlayerClearance.registerShorts(view);}
+    public static void shortsController(Object c){if(Build.VERSION.SDK_INT>=33)PlayerClearance.registerShortsController(c);}
+    public static int shortsBottomRoom(int room){return Build.VERSION.SDK_INT>=33?PlayerClearance.shortsBottomRoom(room):room;}
     private static java.lang.ref.WeakReference<Object> publisher=new java.lang.ref.WeakReference<>(null);
     private static Enum<?> kind;
     private static int nativeHeight,reportedHeight;
@@ -37,7 +39,7 @@ public final class GlassBridge {
         publisher=new java.lang.ref.WeakReference<>(owner);kind=type;nativeHeight=height;
         int extra=0;
         if(Build.VERSION.SDK_INT>=33&&KrakenSettings.enabled()&&height>0){
-            extra=Math.max(0,Math.round((KrakenSettings.gap()+22)*density-height*(1-KrakenSettings.size()/100f)));
+            extra=Math.max(0,Math.round((KrakenSettings.gap()+16)*density-height*(1-KrakenSettings.size()/100f)));
         }
         reportedHeight=height+extra;
         return reportedHeight;
@@ -46,7 +48,7 @@ public final class GlassBridge {
         Object owner=publisher.get();Enum<?> type=kind;
         if(owner==null||type==null||nativeHeight<=0)return;
         int target=nativeHeight;
-        if(KrakenSettings.enabled())target+=Math.max(0,Math.round((KrakenSettings.gap()+22)*density-nativeHeight*(1-KrakenSettings.size()/100f)));
+        if(KrakenSettings.enabled())target+=Math.max(0,Math.round((KrakenSettings.gap()+16)*density-nativeHeight*(1-KrakenSettings.size()/100f)));
         if(target==reportedHeight)return;
         try{
             java.lang.reflect.Method m=owner.getClass().getDeclaredMethod("f",type.getDeclaringClass(),int.class);

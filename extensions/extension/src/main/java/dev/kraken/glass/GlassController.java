@@ -50,7 +50,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     private boolean shieldOwned,shieldMoved,shieldMultiTouch;
     private float shieldDownX,shieldDownY;
     private int shieldDownTab=-1;
-    private static final float BAR_PADDING_DP=9f;
+    private static final float BAR_PADDING_DP=6f;
     private View root;
     private boolean active,failed,pressed,logged;
     private float dragWindowX=Float.NaN,baseScaleX,baseScaleY,baseY,baseAlpha,appliedY,scale=1;
@@ -371,7 +371,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         private final GlassController c;
         private final RenderNode scene=new RenderNode("KrakenScene"),lens=new RenderNode("KrakenLens"),icons=new RenderNode("KrakenIcons");
         private final RuntimeShader shader=new RuntimeShader(GlassShader.CODE),iconShader=new RuntimeShader(GlassShader.ICONS),glowShader=new RuntimeShader(GlassShader.GLOW);
-        private RenderEffect glowEffect;private float lastHalo=-1;
+        private RenderEffect glowEffect;private float lastHalo=-1,lastGlowStrength=-1;
         private final Spring left=new Spring(),right=new Spring(),lift=new Spring(),stretch=new Spring();
         private float lastCenter=Float.NaN;
         private final RectF capsule=new RectF(),pill=new RectF(),tab=new RectF();
@@ -409,9 +409,9 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 c.rect(selected,tab);
                 float slot=tab.width();
                 float center=Float.isNaN(c.dragWindowX)?tab.centerX():c.dragWindowX;
-                float innerPadding=4*c.density*c.scale;
-                float pillHeight=Math.min(c.bounds.height()-2*innerPadding,tab.height()+8*c.density*c.scale);
-                float pillWidth=Math.min(c.bounds.width()-2*innerPadding,Math.max(slot*1.18f,pillHeight*1.40f));
+                float innerPadding=2*c.density*c.scale;
+                float pillHeight=Math.min(c.bounds.height()-2*innerPadding,tab.height()+6*c.density*c.scale);
+                float pillWidth=Math.min(c.bounds.width()-2*innerPadding,Math.max(slot*1.18f,pillHeight*1.45f));
                 float minX=c.rootXY[0]+2*c.density,maxX=c.rootXY[0]+c.root.getWidth()-2*c.density;
                 // Keep selected glyph and capsule on the same axis. At the outer tabs reduce
                 // the width symmetrically if necessary rather than moving the capsule center.
@@ -485,10 +485,12 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(!prepared||moved||moving||settled||configChanged||redrawIcons){
                 RenderEffect glow=null,warp=null;
                 if(KrakenSettings.glow()){
-                    float halo=Math.max(1f,c.density*0.85f);
-                    if(glowEffect==null||halo!=lastHalo){
+                    float halo=Math.max(0.65f,c.density*(c.dark()?0.75f:0.35f));
+                    float glowStrength=c.dark()?0.55f:0.12f;
+                    if(glowEffect==null||halo!=lastHalo||glowStrength!=lastGlowStrength){
                         glowShader.setFloatUniform("halo",halo);
-                        glowEffect=RenderEffect.createRuntimeShaderEffect(glowShader,"scene");lastHalo=halo;
+                        glowShader.setFloatUniform("strength",glowStrength);
+                        glowEffect=RenderEffect.createRuntimeShaderEffect(glowShader,"scene");lastHalo=halo;lastGlowStrength=glowStrength;
                     }
                     glow=glowEffect;
                 }

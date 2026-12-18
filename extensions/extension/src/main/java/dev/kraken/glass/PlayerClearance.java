@@ -1,105 +1,119 @@
 package dev.kraken.glass;
 
-import android.graphics.Rect;
 import android.graphics.RectF;
 import android.view.View;
 import android.view.ViewParent;
+import android.view.ViewGroup;
+import android.util.Log;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 
-/** Direct clearance for the verified Shorts fragment and docked mini-player container. */
+/** Native player layout coordination. Never translate an individual video or controls view. */
 final class PlayerClearance {
     private static WeakReference<View> shortsRoot=new WeakReference<>(null);
-    private static Field miniContainerField;
-    private static boolean searchedMiniField;
+    private static WeakReference<Object> shortsController=new WeakReference<>(null);
+    private static Method shortsLayout;
+    private static int shortsRoom;
+    private static boolean shortsPending;
+    private static Field miniHeight,miniEnabled,miniNav;
+    private static Method miniSetHeight;
+    private static boolean searchedMini;
     private final int[] xy=new int[2];
-    private final Rect visible=new Rect();
-    private View paddedShorts, shiftedMini;
-    private int basePadding,appliedPadding;
-    private float baseTranslation,appliedTranslation;
-    private int watchPlayerId;
-    private View idRoot;
-    static void registerShorts(View view){if(view!=null)shortsRoot=new WeakReference<>(view);}
+    private int baseMini=-1,appliedMini=-1;
+    static void registerShorts(View view){
+        if(view!=null&&shortsRoot.get()!=view){shortsRoot=new WeakReference<>(view);shortsController=new WeakReference<>(null);shortsRoom=0;}
+    }
+    static void registerShortsController(Object controller){
+        if(controller!=null)shortsController=new WeakReference<>(controller);
+    }
+    static int shortsBottomRoom(int nativeRoom){
+        return KrakenSettings.enabled()?Math.max(nativeRoom,shortsRoom):nativeRoom;
+    }
     void apply(View root,View bar,RectF glass,float density,float liftedTop){
         if(root==null)return;
-        // Both content types keep a small physical gap above the resting glass.
-        float ceiling=glass.top-6*density;
-        applyShorts(root,bar,ceiling);
-        applyMini(root,bar,Math.min(ceiling,liftedTop-6*density),density);
+        // Reserve resting room, not a different layout for every frame of a spring animation.
+        applyShorts(root,bar,glass.top-3*density);
+        applyMini(root,glass.top-8*density,density);
     }
     private void applyShorts(View root,View bar,float ceiling){
         View v=shortsRoot.get();
-        if(v==null||v.getRootView()!=root||!v.isShown()||!v.isAttachedToWindow()||contains(v,bar)
-            ||!v.getGlobalVisibleRect(visible)||visible.height()<root.getHeight()/3){
-            restoreShorts();return;
+        if(v==null||v.getRootView()!=root||!v.isShown()||!v.isAttachedToWindow()||contains(v,bar)){
+            setShortsRoom(0);return;
         }
-        if(paddedShorts!=v){restoreShorts();paddedShorts=v;basePadding=appliedPadding=v.getPaddingBottom();}
-        int current=v.getPaddingBottom();
-        if(current!=appliedPadding)basePadding=current;
-        v.getLocationInWindow(xy);
-        int target=Math.max(basePadding,Math.max(0,(int)Math.ceil(xy[1]+v.getHeight()-ceiling)));
-        // Avoid modifying a fragment that is not laid out as the full-height Shorts player.
-        if(target>v.getHeight()/3){restoreShorts();return;}
-        if(current!=target)v.setPadding(v.getPaddingLeft(),v.getPaddingTop(),v.getPaddingRight(),target);
-        appliedPadding=target;
+        ViewParent parent=v.getParent();
+        if(!(parent instanceof ViewGroup)||v.getHeight()<root.getHeight()/3){setShortsRoom(0);return;}
+        ViewGroup host=(ViewGroup)parent;
+        host.getLocationInWindow(xy);
+        int target=Math.max(0,(int)Math.ceil(xy[1]+host.getHeight()-host.getPaddingBottom()-ceiling));
+        // Native Lmef updates the fragment's bottom margin; its children are measured together.
+        if(target>root.getHeight()/3){setShortsRoom(0);return;}
+        setShortsRoom(target);
     }
-    private void applyMini(View root,View bar,float ceiling,float density){
-        View mini=miniContainer(root,bar,density);
-        if(mini==null){restoreMini();return;}
-        if(shiftedMini!=mini){restoreMini();shiftedMini=mini;baseTranslation=appliedTranslation=mini.getTranslationY();}
-        float current=mini.getTranslationY();
-        if(Math.abs(current-appliedTranslation)>0.75f)baseTranslation=current;
-        mini.getLocationInWindow(xy);
-        float bottom=xy[1]+mini.getHeight()*mini.getScaleY();
-        float target=Math.min(baseTranslation,current+ceiling-bottom);
-        if(Math.abs(current-target)>0.6f)mini.setTranslationY(target);
-        appliedTranslation=mini.getTranslationY();
-    }
-    private View miniContainer(View root,View bar,float density){
-        if(!searchedMiniField){
-            searchedMiniField=true;
+    private static void setShortsRoom(int room){
+        if(shortsRoom==room)return;
+        shortsRoom=room;
+        View v=shortsRoot.get();
+        if(v==null||shortsPending)return;
+        shortsPending=true;
+        v.post(()->{
+            shortsPending=false;
+            Object c=shortsController.get();
+            if(c==null)return;
             try{
-                Class<?> cls=Class.forName("app.morphe.extension.youtube.patches.MinimalMiniplayerPatch");
-                miniContainerField=cls.getDeclaredField("barContainerRef");miniContainerField.setAccessible(true);
-            }catch(ReflectiveOperationException|LinkageError|RuntimeException ignored){}
-        }
-        if(miniContainerField!=null){
-            try{
-                Object value=miniContainerField.get(null);
-                Object v=value instanceof WeakReference?((WeakReference<?>)value).get():null;
-                if(v instanceof View&&isMini((View)v,root,bar,density))return (View)v;
-            }catch(ReflectiveOperationException|RuntimeException ignored){}
-        }
-        // The APK's miniplayer extension resolves the same watch_player resource and parent.
-        if(idRoot!=root){idRoot=root;watchPlayerId=root.getResources().getIdentifier("watch_player","id",root.getContext().getPackageName());}
-        if(watchPlayerId==0)return null;
-        View player=root.findViewById(watchPlayerId);
-        View best=null;
-        for(int i=0;player!=null&&i<6;i++){
-            if(isMini(player,root,bar,density))best=player;
-            ViewParent parent=player.getParent();player=parent instanceof View?(View)parent:null;
-        }
-        return best;
+                if(shortsLayout==null||shortsLayout.getDeclaringClass()!=c.getClass()){
+                    shortsLayout=c.getClass().getDeclaredMethod("b");shortsLayout.setAccessible(true);
+                }
+                shortsLayout.invoke(c);
+            }catch(ReflectiveOperationException|RuntimeException e){Log.w("KrakenGlass","Native Shorts layout unavailable",e);}
+        });
     }
-    private boolean isMini(View v,View root,View bar,float density){
-        if(v==root||v==bar||v.getRootView()!=root||contains(v,bar)||!v.isAttachedToWindow()||!v.isShown()||v.getAlpha()<0.05f
-            ||v.getWidth()<root.getWidth()*0.45f||v.getHeight()<18*density||v.getHeight()>Math.min(root.getHeight()*0.28f,150*density))return false;
-        v.getLocationInWindow(xy);int bottom=xy[1]+v.getHeight();
-        root.getLocationInWindow(xy);
-        return bottom>xy[1]+root.getHeight()*0.55f;
+    private static void findMiniApi(){
+        if(searchedMini)return;
+        searchedMini=true;
+        try{
+            Class<?> cls=Class.forName("app.morphe.extension.youtube.patches.MinimalMiniplayerPatch");
+            miniHeight=cls.getDeclaredField("bottomUiHeight");miniHeight.setAccessible(true);
+            miniEnabled=cls.getDeclaredField("ENABLED");miniEnabled.setAccessible(true);
+            miniNav=cls.getDeclaredField("navigationBarRef");miniNav.setAccessible(true);
+            miniSetHeight=cls.getDeclaredMethod("setBottomUiHeight",int.class);
+        }catch(ReflectiveOperationException|LinkageError|RuntimeException ignored){miniSetHeight=null;}
+    }
+    private void applyMini(View root,float ceiling,float density){
+        findMiniApi();
+        if(miniSetHeight==null)return;
+        try{
+            if(!miniEnabled.getBoolean(null))return;
+            Object ref=miniNav.get(null);
+            View nav=ref instanceof WeakReference&&((WeakReference<?>)ref).get() instanceof View?(View)((WeakReference<?>)ref).get():null;
+            if(nav==null||nav.getRootView()!=root){
+                int id=root.getResources().getIdentifier("bottom_bar_container","id",root.getContext().getPackageName());
+                nav=id==0?null:root.findViewById(id);
+            }
+            if(nav==null||!nav.isShown()||nav.getWidth()<nav.getHeight()){restoreMini();return;}
+            nav.getLocationInWindow(xy);
+            int restingTop=xy[1]-Math.round(nav.getTranslationY());
+            int extra=Math.max(0,(int)Math.ceil(restingTop-ceiling));
+            if(extra>root.getHeight()/3){restoreMini();return;}
+            int current=miniHeight.getInt(null);
+            if(baseMini<0||current!=appliedMini)baseMini=current;
+            // Morphe's barBoundsFor uses max(BAR_MARGIN,bottomUiHeight) below its whole
+            // player. Its public setter reapplies coordinated video AND control rectangles.
+            int target=Math.max(baseMini,extra);
+            if(current!=target)miniSetHeight.invoke(null,target);
+            appliedMini=miniHeight.getInt(null);
+        }catch(ReflectiveOperationException|RuntimeException e){Log.w("KrakenGlass","Native mini-player clearance unavailable",e);miniSetHeight=null;}
     }
     private static boolean contains(View ancestor,View child){
         for(View v=child;v!=null;){if(v==ancestor)return true;ViewParent p=v.getParent();v=p instanceof View?(View)p:null;}
         return false;
     }
-    private void restoreShorts(){
-        if(paddedShorts!=null&&paddedShorts.getPaddingBottom()==appliedPadding)
-            paddedShorts.setPadding(paddedShorts.getPaddingLeft(),paddedShorts.getPaddingTop(),paddedShorts.getPaddingRight(),basePadding);
-        paddedShorts=null;
-    }
     private void restoreMini(){
-        if(shiftedMini!=null&&Math.abs(shiftedMini.getTranslationY()-appliedTranslation)<0.75f)shiftedMini.setTranslationY(baseTranslation);
-        shiftedMini=null;
+        if(miniSetHeight!=null&&baseMini>=0){
+            try{if(miniHeight.getInt(null)==appliedMini&&baseMini!=appliedMini)miniSetHeight.invoke(null,baseMini);}
+            catch(ReflectiveOperationException|RuntimeException ignored){}
+        }
+        baseMini=appliedMini=-1;
     }
-    void restore(){restoreShorts();restoreMini();idRoot=null;watchPlayerId=0;}
+    void restore(){setShortsRoom(0);restoreMini();}
 }

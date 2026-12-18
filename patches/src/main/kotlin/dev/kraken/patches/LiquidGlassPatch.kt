@@ -104,6 +104,31 @@ val liquidGlassPatch = patch(
             "invoke-static/range {p1 .. p1}, $BRIDGE->shortsRoot(Landroid/view/View;)V"
         )
 
+        // Lmef owns the real Shorts fragment bottom margin. Adjust the calculated margin
+        // at the two native MarginLayoutParams callbacks, not the fragment padding.
+        val shortsController = mutableClassDefBy("Lmef;")
+        shortsController.methods.filter { m ->
+            (m.name == "b" && m.parameterTypes.isEmpty() ||
+                m.name == "e" && m.parameterTypes.map { it.toString() } == listOf("I","Z")) &&
+                m.returnType == "V" && m.implementation != null
+        }.forEach { method ->
+            val sites = method.instructions.mapIndexedNotNull { index, insn ->
+                val ref = (insn as? com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction)?.reference
+                    as? com.android.tools.smali.dexlib2.iface.reference.MethodReference
+                if (insn is FiveRegisterInstruction && ref?.definingClass == "Lafbb;" &&
+                    ref.name == "<init>" && ref.parameterTypes.map { it.toString() } == listOf("I","I","[B"))
+                    index to insn.registerD else null
+            }
+            sites.asReversed().forEach { (index, register) ->
+                method.addInstructionsAtControlFlowLabel(index, """
+                    invoke-static {v$register}, $BRIDGE->shortsBottomRoom(I)I
+                    move-result v$register
+                """)
+            }
+            method.addInstructionsAtControlFlowLabel(0,
+                "invoke-static/range {p0 .. p0}, $BRIDGE->shortsController(Ljava/lang/Object;)V")
+        }
+
         // Native bottom UI height publisher verified in the supplied original APK.
         // Reserve room only for PIVOT_BAR, never for the mini-player's own height.
         val publisher = mutableClassDefBy("Latej;").methods.firstOrNull {
