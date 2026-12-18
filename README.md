@@ -1,4 +1,4 @@
-# Kraken Liquid Glass — v0.1.0 source prototype
+# Kraken Liquid Glass — v0.1.1 source prototype
 
 Standalone design patch for use alongside the official patch source in Morphe Manager.
 Not affiliated with the Morphe project.
@@ -11,7 +11,7 @@ Not affiliated with the Morphe project.
 
 ## Implementation
 - Own unique extension namespace, no dependency on Morphe runtime classes.
-- Hooks the native PivotBar constructor, selection and touch dispatcher. No changes to touch return values, actions, account or playback code.
+- Hooks all native PivotBar constructor returns by exact class, with optional selection and touch dispatcher hooks. No changes to touch return values, actions, account or playback code.
 - Records intersecting, lower-z native view siblings into a RenderNode and applies an original AGSL rounded refraction lens. Selected pill has a second lens. Native icons and labels remain on top.
 - Full mode: 2 physical-pixel sample offsets, channel dispersion, rim illumination, spring slide and press lift/expansion.
 - Android system power saver: 5 physical-pixel sample offsets, no refraction, dispersion, lift or expansion; fixed resting-size pill slides horizontally.
@@ -29,7 +29,7 @@ Linux/macOS:
     ./gradlew buildAndroid
 
 The upstream template documents output at patches/build/libs/patches-*.mpp.
-There is no compiled MPP in this archive. The environment could not fetch Gradle; Kotlin and Android compilation, AGSL validation and real-APK fingerprint matching have not yet been run.
+GitHub Actions compiles the MPP and uploads a test artifact. v0.1.0 compiled but failed on the constructor fingerprint; v0.1.1 removes that fingerprint. Device testing remains required.
 
 ## Test steps after successful build
 1. Use a clean, original 21.35.448 APK. Keep a backup of existing settings and APK.

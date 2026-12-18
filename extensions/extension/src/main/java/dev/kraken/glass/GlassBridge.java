@@ -10,8 +10,12 @@ public final class GlassBridge {
     private GlassBridge() {}
     public static void attach(View bar) {
         if (Build.VERSION.SDK_INT < 33 || bar == null) return;
-        try { GlassController.attach(bar); }
-        catch (RuntimeException | LinkageError e) { Log.w("KrakenGlass", "Stock navigation retained", e); }
+        // A chained constructor can return while the outer constructor is still initializing.
+        // Posting ensures layout and native listeners are ready before installing the renderer.
+        bar.post(() -> {
+            try { GlassController.attach(bar); }
+            catch (RuntimeException | LinkageError e) { Log.w("KrakenGlass", "Stock navigation retained", e); }
+        });
     }
     public static void selected(View tab, boolean selected) {
         if (Build.VERSION.SDK_INT < 33 || tab == null) return;
@@ -20,7 +24,7 @@ public final class GlassBridge {
     }
     public static void touch(View bar, MotionEvent event) {
         if (Build.VERSION.SDK_INT < 33 || bar == null || event == null) return;
-        try { GlassController.touch(bar, event); }
+        try { GlassController.attach(bar); GlassController.touch(bar, event); }
         catch (RuntimeException | LinkageError e) { Log.w("KrakenGlass", "Touch hook failed", e); }
     }
 }

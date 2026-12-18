@@ -9,7 +9,8 @@ import app.morphe.patcher.patch.ApkFileType
 import app.morphe.patcher.patch.AppTarget
 import app.morphe.patcher.patch.Compatibility
 import app.morphe.patcher.patch.patch
-import app.morphe.patcher.string
+import app.morphe.patcher.patch.mutableClassDefBy
+import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
@@ -17,12 +18,6 @@ import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 
 private const val BRIDGE = "Ldev/kraken/glass/GlassBridge;"
 private const val PIVOT = "Lcom/google/android/libraries/youtube/rendering/ui/pivotbar/PivotBar;"
-
-private object PivotConstructor : Fingerprint(
-    definingClass = PIVOT,
-    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.CONSTRUCTOR),
-    filters = listOf(string("com.google.android.apps.youtube.app.endpoint.flags"))
-)
 
 private object PivotSelection : Fingerprint(
     definingClass = PIVOT,
@@ -56,28 +51,37 @@ val liquidGlassPatch = patch(
     )
     extendWith("extensions/kraken-glass.mpe")
     execute {
-        val ctor = PivotConstructor.method
-        val returns = ctor.instructions.mapIndexedNotNull { i, instruction ->
-            if (instruction.opcode == Opcode.RETURN_VOID) i else null
+        // Morphe's own navigation patch uses this exact class on YouTube 21.35.448.
+        // Do not require a string literal in a constructor: the literal can live in a helper.
+        val pivotClass = mutableClassDefBy(PIVOT)
+        val constructors = pivotClass.methods.filter { it.name == "<init>" && it.implementation != null }
+        var attached = 0
+        constructors.forEach { ctor ->
+            val returns = ctor.instructions.mapIndexedNotNull { i, instruction ->
+                if (instruction.opcode == Opcode.RETURN_VOID) i else null
+            }
+            returns.asReversed().forEach { index ->
+                ctor.addInstructionsAtControlFlowLabel(
+                    index,
+                    "invoke-static/range {p0 .. p0}, $BRIDGE->attach(Landroid/view/View;)V"
+                )
+                attached++
+            }
         }
-        check(returns.isNotEmpty()) { "PivotBar constructor has no return" }
-        returns.asReversed().forEach { index ->
-            ctor.addInstructionsAtControlFlowLabel(
-                index,
-                "invoke-static/range {p0 .. p0}, $BRIDGE->attach(Landroid/view/View;)V"
-            )
-        }
+        if (attached == 0) throw PatchException("Kraken: PivotBar has no usable constructor return")
 
-        PivotSelection.let { fp ->
+        // If an official patch rewrites these methods, retain backdrop rendering and fall back to
+        // native selected-state discovery. These secondary hooks must not block installation.
+        if (PivotSelection.matchOrNull() != null) PivotSelection.let { fp ->
             val index = fp.instructionMatches.first().index
-            val insn = fp.method.getInstruction<FiveRegisterInstruction>(index)
-            fp.method.addInstruction(
+            val insn = fp.method.getInstruction<com.android.tools.smali.dexlib2.iface.instruction.Instruction>(index)
+            if (insn is FiveRegisterInstruction) fp.method.addInstruction(
                 index + 1,
                 "invoke-static {v${insn.registerC}, v${insn.registerD}}, $BRIDGE->selected(Landroid/view/View;Z)V"
             )
         }
 
-        PivotTouch.method.addInstruction(
+        if (PivotTouch.matchOrNull() != null) PivotTouch.method.addInstruction(
             0,
             "invoke-static/range {p0 .. p1}, $BRIDGE->touch(Landroid/view/View;Landroid/view/MotionEvent;)V"
         )
