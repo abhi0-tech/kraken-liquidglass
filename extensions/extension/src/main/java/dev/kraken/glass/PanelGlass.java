@@ -98,7 +98,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             View v=root.get();Window w=window.get();
             if(v==null||w==null||!enabled()||pending||v.getWidth()<80||v.getHeight()<80)return true;
             long now=SystemClock.uptimeMillis();
-            if(blocked(v)||now-last<450)return true;
+            if(blocked(v)||now-last<320)return true;
             last=now;int[] xy=new int[2];v.getLocationOnScreen(xy);
             int vw=v.getWidth(),vh=v.getHeight();
             Bitmap bitmap=Bitmap.createBitmap(Math.max(1,vw/2),Math.max(1,vh/2),Bitmap.Config.ARGB_8888);
@@ -272,14 +272,35 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                 if(installed.containsKey((View)p))return true;
             PanelGlass panel=new PanelGlass(v,frame);
             installed.put(v,panel);panel.bind(v);
+            if(installed.get(v)!=panel)return false;
             Log.i("KrakenGlass","Compositing native menu "+v.getClass().getName()+" "+v.getWidth()+"x"+v.getHeight());
             return true;
         }catch(RuntimeException|LinkageError e){Log.w("KrakenGlass","Panel shader unavailable",e);return false;}
     }
+    private static boolean probablyDark(View v){
+        int vote=textPolarity(v,0);
+        if(vote!=0)return vote>0;
+        return (v.getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+    }
+    private static int textPolarity(View v,int depth){
+        if(depth>6||!v.isShown())return 0;
+        if(v instanceof android.widget.TextView){
+            int c=((android.widget.TextView)v).getCurrentTextColor();
+            float lum=(0.2126f*((c>>16)&255)+0.7152f*((c>>8)&255)+0.0722f*(c&255))/255f;
+            if(lum>0.76f)return 1;
+            if(lum<0.24f)return -1;
+        }
+        int vote=0;
+        if(v instanceof ViewGroup){
+            ViewGroup g=(ViewGroup)v;
+            for(int i=0;i<Math.min(16,g.getChildCount());i++)vote+=textPolarity(g.getChildAt(i),depth+1);
+        }
+        return vote;
+    }
     private PanelGlass(View v,Frame frame){
         target=new WeakReference<>(v);this.frame=frame;
         density=v.getResources().getDisplayMetrics().density;
-        dark=(v.getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+        dark=probablyDark(v);
         backdrop=new BitmapShader(frame.blurred(KrakenSettings.menuBlur()),Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
         backdrop.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
         shader.setInputShader("backdrop",backdrop);
