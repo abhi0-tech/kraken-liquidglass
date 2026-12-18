@@ -51,7 +51,8 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         final Bitmap bitmap; final int x,y,w,h;
         private Bitmap softened; private int cachedRadius=-1;
         Bitmap blurred(float pixels){
-            int radius=Math.max(1,Math.round(pixels*bitmap.getWidth()/w));
+            if(pixels<=0)return bitmap;
+            int radius=Math.max(1,(int)Math.floor(pixels*bitmap.getWidth()/w));
             if(radius==cachedRadius&&softened!=null)return softened;
             cachedRadius=radius;
             // Three separable box passes approximate a Gaussian without repeated
@@ -100,7 +101,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             if(blocked(v)||now-last<450)return true;
             last=now;int[] xy=new int[2];v.getLocationOnScreen(xy);
             int vw=v.getWidth(),vh=v.getHeight();
-            Bitmap bitmap=Bitmap.createBitmap(Math.max(1,vw/3),Math.max(1,vh/3),Bitmap.Config.ARGB_8888);
+            Bitmap bitmap=Bitmap.createBitmap(Math.max(1,vw/2),Math.max(1,vh/2),Bitmap.Config.ARGB_8888);
             pending=true;
             try{
                 PixelCopy.request(w,bitmap,result->{
@@ -279,7 +280,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         target=new WeakReference<>(v);this.frame=frame;
         density=v.getResources().getDisplayMetrics().density;
         dark=(v.getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
-        backdrop=new BitmapShader(frame.blurred(KrakenSettings.menuBlur()*density),Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
+        backdrop=new BitmapShader(frame.blurred(KrakenSettings.menuBlur()),Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
         backdrop.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
         shader.setInputShader("backdrop",backdrop);
     }

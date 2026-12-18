@@ -37,11 +37,9 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         Context app=context.getApplicationContext();
         if (prefs==null) {
             prefs=app.getSharedPreferences("kraken_liquid_glass",Context.MODE_PRIVATE);
-            if(!prefs.getBoolean("menu_v044",false)){
-                SharedPreferences.Editor editor=prefs.edit().putBoolean("menu_v044",true);
-                if(prefs.getInt("menu_blur",12)==12)editor.putInt("menu_blur",24);
-                editor.apply();
-            }
+            // v0.4.5 uses physical pixels for menu softness. The previous dp
+            // preference is intentionally not reused: 24 dp was a frosted effect.
+
         }
         if (!registered && app instanceof Application) {
             ((Application)app).registerActivityLifecycleCallbacks(new KrakenSettings());
@@ -59,7 +57,8 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
     static boolean blur() { return bool("blur",false); }
     static boolean slide() { return bool("slide",true); }
     static boolean panels(){return bool("panels",true);}
-    static int menuBlur(){return number("menu_blur",24);}
+    static int menuBlur(){return number("menu_blur_px",5);}
+    static int navbarTint(){return number("navbar_tint",18);}
     static int menuOpacity(){return number("menu_opacity",30);}
     static int menuStrength(){return number("menu_strength",100);}
     static boolean glow() { return bool("glow",true); }
@@ -151,13 +150,14 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         toggle(lens,a,"Chromatic aberration","chromatic",true).setSummary("Separate colors at curved glass edges");
         toggle(lens,a,"Icon contrast glow","glow",true).setSummary("Keep icons readable over bright content");
         PreferenceCategory backdrop=category(optics,a,"Backdrop");
+        slider(backdrop,a,"Adaptive navbar tint","%",0,35,"navbar_tint",18);
         SwitchPreference blur=toggle(backdrop,a,"Blur navbar backdrop","blur",false);
         SliderPreference amount=slider(backdrop,a,"Blur amount"," dp",1,20,"blur_amount",4);
         PreferenceScreen menus=subpage(page,a,"menus","Menus and popups","Separate glass appearance for supported menus");
         SwitchPreference panels=toggle(menus,a,"Enable glass menus","panels",true);
         panels.setSummary("Video options, share sheets and supported dialogs");
         PreferenceCategory menuOptics=category(menus,a,"Menu appearance");
-        slider(menuOptics,a,"Menu blur"," dp",4,40,"menu_blur",24);
+        slider(menuOptics,a,"Menu blur"," px",0,32,"menu_blur_px",5);
         slider(menuOptics,a,"Menu surface opacity","%",20,85,"menu_opacity",30);
         slider(menuOptics,a,"Menu refraction","%",0,150,"menu_strength",100);
         Runnable update=()->{navigation.setEnabled(enabled());optics.setEnabled(enabled());menus.setEnabled(enabled());amount.setEnabled(enabled()&&blur());menuOptics.setEnabled(enabled()&&panels());};

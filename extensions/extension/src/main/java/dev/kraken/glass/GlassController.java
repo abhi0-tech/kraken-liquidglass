@@ -440,7 +440,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         private final RenderNode scene=new RenderNode("KrakenScene"),lens=new RenderNode("KrakenLens"),icons=new RenderNode("KrakenIcons");
         private final RuntimeShader shader=new RuntimeShader(GlassShader.CODE),iconShader=new RuntimeShader(GlassShader.ICONS),glowShader=new RuntimeShader(GlassShader.GLOW);
         private RenderEffect glowEffect;private float lastHalo=-1,lastGlowStrength=-1;
-        private final Spring left=new Spring(),right=new Spring(),lift=new Spring(),stretch=new Spring();
+        private final Ease left=new Ease(),right=new Ease(),lift=new Ease();
         private float lastCenter=Float.NaN;
         private final RectF capsule=new RectF(),pill=new RectF(),tab=new RectF();
         private boolean prepared,lastSaving,foregroundDirty=true,wasMoving;
@@ -458,7 +458,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             float dt=lastFrame==0?0.016f:Math.max(0.001f,Math.min(0.05f,(now-lastFrame)/1000f));lastFrame=now;
             // Pad in absolute pixels; all shader coordinates are already local to this padded
             // node. Set shader pad=0 and never give nodes negative positions.
-            int pad=Math.round(Math.max(48*c.density,c.bounds.height()*0.65f));
+            int pad=Math.round(Math.max(52*c.density,c.bounds.height()*0.90f));
             int x=(int)Math.floor(c.bounds.left)-pad,y=(int)Math.floor(c.bounds.top)-pad;
             int width=(int)Math.ceil(c.bounds.right)-x+pad,height=(int)Math.ceil(c.bounds.bottom)-y+pad;
             boolean moved=x!=ox||y!=oy||width!=w||height!=h;
@@ -468,12 +468,15 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 setBounds(ox-c.rootXY[0],oy-c.rootXY[1],ox-c.rootXY[0]+w,oy-c.rootXY[1]+h);
             }
             capsule.set(c.bounds);capsule.offset(-ox,-oy);
-            float age=(now-c.selectionPulse)/440f;
-            float pulse=!save&&age>=0&&age<1?(float)(Math.sin(Math.PI*age)*Math.exp(-age)):0;
-            float liftTarget=!save&&(c.dragging||c.pressed)?1:Math.min(1,pulse*2.25f);
-            if(save)lift.snap(0);else lift.step(liftTarget,25,dt,0.65f);
+            long elapsed=now-c.selectionPulse;
+            // Hold the lens aloft during selection, then ease it down once.
+            // No oscillating pulse, overshoot, or bounce on release.
+            float release=Math.max(0f,Math.min(1f,(elapsed-170f)/240f));
+            float envelope=c.selectionPulse>0&&elapsed>=0&&elapsed<410?1f-release*release*(3f-2f*release):0f;
+            float liftTarget=save?0f:(c.dragging||c.pressed?1f:envelope);
+            lift.step(liftTarget,liftTarget>lift.value?24f:19f,dt);
             float l=Math.max(0,Math.min(1,lift.value));
-            boolean moving=lift.moving(liftTarget)||(!save&&c.selectionPulse>0&&age>=0&&age<1);
+            boolean moving=lift.moving(liftTarget)||(!save&&c.selectionPulse>0&&elapsed>=0&&elapsed<410);
             View selected=c.selectedTab();
             if(selected!=null){
                 c.rect(selected,tab);
@@ -490,27 +493,23 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                     :Math.min(c.bounds.width()-2*innerPadding,Math.max(slot*1.16f,pillHeight*1.58f));
                 center=Math.max(minX,Math.min(maxX,center));
                 float halfRest=pillWidth/2;
-                if(changed){left.velocity=right.velocity=0;stretch.snap(0);}
-                // Independent center and width springs: no crossing edge springs or clamp feedback.
-                left.step(center,c.pressed?30:21,dt,save?1:0.72f);
-                float speed=Math.min(1,Math.abs(left.velocity)/(950*c.density));
-                float targetStretch=save?0:Math.min(0.30f,speed*0.25f+pulse*0.15f);
-                stretch.step(targetStretch,22,dt,0.85f);
-                float targetHalf=halfRest*(1+0.33f*l+Math.max(0,stretch.value));
-                right.step(targetHalf,22,dt,save?1:0.85f);
-                // At rest the lens is fully inside the bar. Only the active optical lift
-                // can overhang vertically, and never outside the screen horizontally.
+                if(changed){left.snap(center);right.snap(halfRest);}
+                // First-order easing follows the finger and settles without crossing
+                // the target. Width is driven only by the optical lift, not velocity.
+                left.step(center,c.pressed?42f:22f,dt);
+                float targetHalf=halfRest*(1+0.48f*l);
+                right.step(targetHalf,25f,dt);
                 float middle=left.value,half=Math.max(1f,right.value);
-                float activeMin=c.bounds.left+innerPadding-7*c.density*l;
-                float activeMax=c.bounds.right-innerPadding+7*c.density*l;
-                activeMin=Math.max(activeMin,c.rootXY[0]+2*c.density);
-                activeMax=Math.min(activeMax,c.rootXY[0]+c.root.getWidth()-2*c.density);
-                middle=Math.max(activeMin+1f,Math.min(activeMax-1f,middle));
-                half=Math.min(half,Math.min(middle-activeMin,activeMax-middle));
-                float cy=capsule.centerY()-5.5f*c.density*l;
-                float renderedHeight=pillHeight*(1+0.40f*l);
+                float activeMin=Math.max(c.bounds.left+innerPadding-0.48f*c.bounds.height()*l,c.rootXY[0]+2*c.density);
+                float activeMax=Math.min(c.bounds.right-innerPadding+0.48f*c.bounds.height()*l,c.rootXY[0]+c.root.getWidth()-2*c.density);
+                half=Math.min(half,(activeMax-activeMin)/2f);
+                // At rest, center on the tab. During lift the end lenses can shift
+                // a little inward so a genuinely enlarged lens fits on the screen.
+                middle=Math.max(activeMin+half,Math.min(activeMax-half,middle));
+                float cy=capsule.centerY()-8f*c.density*l;
+                float renderedHeight=pillHeight*(1+0.62f*l);
                 pill.set(middle-half-ox,cy-renderedHeight/2,middle+half-ox,cy+renderedHeight/2);
-                moving|=stretch.moving(targetStretch)||left.moving(center)||right.moving(targetHalf);
+                moving|=left.moving(center)||right.moving(targetHalf);
             }else pill.setEmpty();
             boolean settled=wasMoving&&!moving;wasMoving=moving;
             boolean capture=!prepared||moved||changed||now-lastCapture>=(save?110:(moving||c.pressed?110:42));
@@ -523,12 +522,13 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 lastCapture=now;
             }
             long cfg=KrakenSettings.strength()+1000L*KrakenSettings.rounding()+1000000L*KrakenSettings.blurAmount()
-                +(KrakenSettings.chromatic()?100000000L:0)+(KrakenSettings.blur()?200000000L:0)+(KrakenSettings.glow()?400000000L:0)+(save?800000000L:0)+(c.shorts?1600000000L:0);
+                +10000000000L*KrakenSettings.navbarTint()+(KrakenSettings.chromatic()?100000000L:0)+(KrakenSettings.blur()?200000000L:0)+(KrakenSettings.glow()?400000000L:0)+(save?800000000L:0)+(c.shorts?1600000000L:0);
             boolean configChanged=cfg!=lastConfig;lastConfig=cfg;
             if(!prepared||moved||moving||settled||configChanged||capture||foregroundDirty){
             shader.setFloatUniform("bounds",capsule.left,capsule.top,capsule.right,capsule.bottom);
             shader.setFloatUniform("pill",pill.left,pill.top,pill.right,pill.bottom);
             shader.setFloatUniform("dark",c.dark()?1f:0f);shader.setFloatUniform("lift",l);
+            shader.setFloatUniform("tintAmount",KrakenSettings.navbarTint()/100f);
             shader.setFloatUniform("pad",0f);shader.setFloatUniform("frost",save?1f:0f);
             shader.setFloatUniform("chromatic",KrakenSettings.chromatic()&&!save?1f:0f);
             shader.setFloatUniform("strengthScale",KrakenSettings.strength()/100f);
@@ -559,8 +559,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(!prepared||moved||moving||settled||configChanged||redrawIcons){
                 RenderEffect glow=null,warp=null;
                 if(KrakenSettings.glow()){
-                    float halo=Math.max(0.65f,c.density*(c.dark()?1.1f:0.45f));
-                    float glowStrength=c.dark()?0.72f:0.19f;
+                    float halo=Math.max(0.65f,c.density*(c.dark()?0.75f:0.45f));
+                    float glowStrength=c.dark()?0.46f:0.19f;
                     if(glowEffect==null||halo!=lastHalo||glowStrength!=lastGlowStrength){
                         glowShader.setFloatUniform("halo",halo);
                         glowShader.setFloatUniform("strength",glowStrength);
@@ -597,23 +597,15 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         @Override public void setColorFilter(ColorFilter f){}
         @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
     }
-    private static final class Spring {
-        float value=Float.NaN,velocity;
-        void snap(float t){value=t;velocity=0;}
-        boolean moving(float t){return Math.abs(value-t)>0.01f||Math.abs(velocity)>0.05f;}
-        void step(float t,float omega,float dt,float damping){
-            if(Float.isNaN(value)){snap(t);return;}
-            float delta=value-t;
-            if(damping>=0.999f){
-                float temp=velocity+omega*delta,decay=(float)Math.exp(-omega*dt);
-                value=t+(delta+temp*dt)*decay;velocity=(velocity-omega*temp*dt)*decay;
-            }else{
-                double decay=omega*damping, wd=omega*Math.sqrt(1-damping*damping);
-                double a=delta,b=(velocity+decay*delta)/wd, sn=Math.sin(wd*dt),cs=Math.cos(wd*dt), exp=Math.exp(-decay*dt);
-                value=t+(float)(exp*(a*cs+b*sn));
-                velocity=(float)(exp*((-a*wd*sn+b*wd*cs)-decay*(a*cs+b*sn)));
-            }
-            if(!moving(t))snap(t);
+    /** Monotonic exponential easing. No inertial overshoot or rebound. */
+    private static final class Ease {
+        float value=Float.NaN;
+        void snap(float target){value=target;}
+        boolean moving(float target){return Math.abs(value-target)>0.025f;}
+        void step(float target,float rate,float dt){
+            if(Float.isNaN(value)){snap(target);return;}
+            value+=(target-value)*(1f-(float)Math.exp(-rate*dt));
+            if(!moving(target))snap(target);
         }
     }
 }
