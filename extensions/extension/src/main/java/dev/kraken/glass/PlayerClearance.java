@@ -37,7 +37,7 @@ final class PlayerClearance {
     static boolean isShorts(View root,View bar){
         View v=shortsRoot.get();android.graphics.Rect r=new android.graphics.Rect();
         return v!=null&&v.getRootView()==root&&v.isShown()&&v.isAttachedToWindow()
-            &&v.getGlobalVisibleRect(r)&&r.height()>root.getHeight()/3&&!contains(v,bar);
+            &&v.getGlobalVisibleRect(r)&&r.height()>(bar==null?0:root.getHeight()/3)&&!contains(v,bar);
     }
     void apply(View root,View bar,RectF glass,float density,float liftedTop){
         if(root==null)return;

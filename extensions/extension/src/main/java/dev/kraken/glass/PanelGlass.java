@@ -274,7 +274,13 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         return true;
     }
     private static View findSheet(View root){
-        return findSheet(root,SHEETS);
+        View menu=findSheet(root,SHEETS);
+        if(menu!=null)return menu;
+        if(!PlayerClearance.isShorts(root,null))return null;
+        View panel=visibleId(root,"engagement_panel");
+        if(panel!=null&&validSurface(panel,root)&&descriptionOnly(panel))return panel;
+        View content=visibleId(root,"engagement_panel_content");
+        return content!=null&&validSurface(content,root)&&descriptionOnly(content)?content:null;
     }
     private static View findSheet(View root,String[] ids){
         for(String name:ids){
@@ -437,12 +443,44 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         }
         return false;
     }
+    private static View visibleId(View parent,String name){
+        int id=parent.getResources().getIdentifier(name,"id",parent.getContext().getPackageName());
+        View v=id==0?null:parent.findViewById(id);
+        return v!=null&&actuallyVisible(v)?v:null;
+    }
+    private static boolean heading(View v,String title){
+        if(v==null||!v.isShown())return false;
+        if(title.equalsIgnoreCase(String.valueOf(v.getContentDescription()).trim()))return true;
+        if(v instanceof android.widget.TextView&&title.equalsIgnoreCase(
+                String.valueOf(((android.widget.TextView)v).getText()).trim()))return true;
+        if(v instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)v;
+            for(int i=0;i<group.getChildCount();i++)
+                if(heading(group.getChildAt(i),title))return true;
+        }
+        return false;
+    }
+    private static boolean comments(View v){
+        return visibleId(v,"comments_header_layout")!=null||visibleId(v,"comments_title")!=null
+            ||heading(visibleId(v,"engagement_panel_top_bar"),"Comments");
+    }
+    private static boolean descriptionOnly(View v){
+        return !comments(v)&&(heading(visibleId(v,"engagement_panel_top_bar"),"Description")
+            ||visibleId(v,"expanded_description")!=null);
+    }
     private static boolean safePanel(View v,View host){
         if(v==host||v.getHeight()>=host.getHeight()*0.90f||containsPlayer(v))return false;
-        if(v.getRootView()!=host.getRootView())return true;
+        if(comments(v))return false;
+        if(v.getRootView()!=host.getRootView()&&comments(v.getRootView()))return false;
+        if(v.getRootView()!=host.getRootView()){
+            View panel=visibleId(v,"engagement_panel");
+            return panel==null||PlayerClearance.isShorts(host,null)&&descriptionOnly(panel);
+        }
         for(View node=v;node!=null&&node!=host;){
             if(node.getId()>0)try{
                 String name=node.getResources().getResourceEntryName(node.getId());
+                if(node==v&&("engagement_panel".equals(name)||"engagement_panel_content".equals(name)))
+                    return PlayerClearance.isShorts(host,null)&&descriptionOnly(v);
                 for(String id:SHEETS)if(id.equals(name))return true;
             }catch(android.content.res.Resources.NotFoundException ignored){}
             ViewParent parent=node.getParent();node=parent instanceof View?(View)parent:null;
