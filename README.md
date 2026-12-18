@@ -1,4 +1,4 @@
-# Kraken Liquid Glass — v0.4.0 source
+# Kraken Liquid Glass — v0.4.1 source
 
 Standalone design patch for use alongside the official patch source in Morphe Manager.
 Not affiliated with the Morphe project.
@@ -69,3 +69,10 @@ The Gradle build scaffold derives from the GPLv3 Morphe patches template. The in
 - Bounded elastic selection, explicit tap/release pulse, stock Shorts layout reservation, dark Shorts glass, and native miniplayer outline.
 - Experimental **Glass menus and popups** option: Android Dialog/PopupWindow and recognized YouTube in-app bottom sheets use a sampled glass backdrop. Android system chooser and separate apps are outside this patch; protected/SurfaceView video pixels may not be available to the renderer.
 - Video/menu compatibility and visual performance require device testing.
+
+### 0.4.1 regression fix
+- Restore 0.3.4 optical model and lifted expanding selector; independent center/width spring targets avoid crossing/oscillating edge clamps.
+- Avoid globally inflating the bottom UI publisher; target actual Shorts progress/footer/byline controls only when overlapping the available viewport.
+- Menu backdrop recording runs before drawing, not during Drawable.draw. Independent default menu blur of 12 dp; preserve native window background/geometry; suspend navbar composition beneath a visible in-app sheet.
+- Settings organized into Navigation bar, Navbar glass and Menus and popups pages.
+- Device validation remains necessary; separate video surfaces and unrecognized menu layouts can retain native rendering.

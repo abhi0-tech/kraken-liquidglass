@@ -23,26 +23,30 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.Window;
+import android.view.ViewTreeObserver;
 import android.widget.PopupWindow;
 import java.lang.ref.WeakReference;
 import java.util.WeakHashMap;
 
 /** In-process menu backgrounds only. Native layout, content, input and dismissal stay intact. */
-final class PanelGlass extends Drawable {
+final class PanelGlass extends Drawable implements ViewTreeObserver.OnPreDrawListener, View.OnAttachStateChangeListener {
     private static WeakReference<Activity> activity=new WeakReference<>(null);
     private static final WeakHashMap<View,Long> scans=new WeakHashMap<>();
+    private static final WeakHashMap<View,WeakReference<View>> visibleSheets=new WeakHashMap<>();
     private static final String[] SHEETS={"design_bottom_sheet","bottom_sheet_container",
         "bottom_sheet_modal_container_contents","rounded_corners_bottom_sheet","share_panel",
         "share_panel_container","player_settings_menu","bottom_sheet_contents"};
     private final WeakReference<View> target,host;
     private final Drawable original;
-    private final RenderNode node=new RenderNode("KrakenPanel");
+    private final RenderNode node=new RenderNode("KrakenPanel"), scene=new RenderNode("KrakenPanelScene");
     private final RuntimeShader shader=new RuntimeShader(GlassShader.PANEL);
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final int[] a=new int[2],b=new int[2];
     private final float density;
     private final boolean dark;
-    private boolean recording,failed;
+    private boolean recording,failed,ready;
+    private ViewTreeObserver observer;
+    private int lastX,lastY,lastW,lastH,stable;
     private long last;
     private int width,height,pad;
     static void resumed(Activity a){activity=new WeakReference<>(a);}
@@ -68,33 +72,33 @@ final class PanelGlass extends Drawable {
                     View content=decor.findViewById(android.R.id.content);
                     // Do not recolor fullscreen dialogs, permission activities, or web pages.
                     if(content==null||decor.getHeight()>backdrop.getHeight()*0.90f)return;
-                    if(install(content,backdrop)){
-                        w.setBackgroundDrawableResource(android.R.color.transparent);
-                    }
+                    install(content,backdrop);
                 }catch(RuntimeException|LinkageError e){Log.w("KrakenGlass","Dialog glass fallback",e);}});
             }else if(popup instanceof PopupWindow){
                 PopupWindow p=(PopupWindow)popup;View content=p.getContentView();if(content==null)return;
                 Activity a=owner(content.getContext());if(a==null)return;
                 content.post(()->{try{
-                    if(p.isShowing()&&install(content,a.getWindow().getDecorView()))
-                        p.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+                    if(p.isShowing())install(content,a.getWindow().getDecorView());
                 }catch(RuntimeException|LinkageError e){Log.w("KrakenGlass","Popup glass fallback",e);}});
             }
         }catch(RuntimeException|LinkageError e){Log.w("KrakenGlass","Panel hook unavailable",e);}
     }
-    static void inspect(View root){
-        if(root==null||!enabled())return;
+    static boolean inspect(View root){
+        if(root==null)return false;
         long now=SystemClock.uptimeMillis();Long prev=scans.get(root);
-        if(prev!=null&&now-prev<180)return;scans.put(root,now);
-        View sheet=findSheet(root);
-        if(sheet!=null)install(sheet,root);
+        WeakReference<View> ref=visibleSheets.get(root);View sheet=ref==null?null:ref.get();
+        if(prev==null||now-prev>=90||sheet!=null&&!sheet.isShown()){
+            scans.put(root,now);sheet=findSheet(root);visibleSheets.put(root,new WeakReference<>(sheet));
+            if(sheet!=null&&enabled())install(sheet,root);
+        }
+        return sheet!=null&&sheet.isShown()&&sheet.isAttachedToWindow();
     }
     private static View findSheet(View root){
         for(String name:SHEETS){
             int id=root.getResources().getIdentifier(name,"id",root.getContext().getPackageName());
             if(id==0)continue;
             View v=root.findViewById(id);
-            if(v instanceof ViewGroup&&v.isShown()&&v.getHeight()>48*v.getResources().getDisplayMetrics().density
+            if(v instanceof ViewGroup&&v.isShown()&&v.getAlpha()>0.05f&&v.getGlobalVisibleRect(new Rect())&&v.getHeight()>48*v.getResources().getDisplayMetrics().density
                 &&v.getHeight()<root.getHeight()*0.92f&&v.getWidth()>root.getWidth()*0.35f
                 &&(v.getBackground()!=null||name.equals("design_bottom_sheet")))return v;
         }
@@ -106,7 +110,11 @@ final class PanelGlass extends Drawable {
         if(v.getWidth()<=0||v.getHeight()>host.getHeight()*0.94f)return false;
         try{
             int l=v.getPaddingLeft(),t=v.getPaddingTop(),r=v.getPaddingRight(),b=v.getPaddingBottom();
-            v.setBackground(new PanelGlass(v,host));v.setPadding(l,t,r,b);return true;
+            for(ViewParent p=v.getParent();p instanceof View;p=p.getParent())
+                if(((View)p).getBackground() instanceof PanelGlass)return true;
+            PanelGlass panel=new PanelGlass(v,host);
+            v.setBackground(panel);v.setPadding(l,t,r,b);
+            panel.bind(v);return true;
         }catch(RuntimeException|LinkageError e){Log.w("KrakenGlass","Panel shader unavailable",e);return false;}
     }
     private PanelGlass(View v,View host){
@@ -115,6 +123,7 @@ final class PanelGlass extends Drawable {
         dark=(v.getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
     }
     private void restore(View v){
+        unbind(v);
         if(v!=null&&v.getBackground()==this)v.post(()->{
             if(v.getBackground()!=this)return;
             int l=v.getPaddingLeft(),t=v.getPaddingTop(),r=v.getPaddingRight(),b=v.getPaddingBottom();
@@ -125,48 +134,67 @@ final class PanelGlass extends Drawable {
         if(original!=null){original.setBounds(getBounds());original.draw(canvas);}
         else{paint.setColor(dark?0xff262629:0xfff5f5f7);canvas.drawRoundRect(new RectF(getBounds()),20*density,20*density,paint);}
     }
-    @Override public void draw(Canvas canvas){
+    private void bind(View v){
+        observer=v.getViewTreeObserver();observer.addOnPreDrawListener(this);
+        v.addOnAttachStateChangeListener(this);v.postInvalidateOnAnimation();
+    }
+    private void unbind(View v){
+        if(observer!=null&&observer.isAlive())observer.removeOnPreDrawListener(this);
+        observer=null;if(v!=null)v.removeOnAttachStateChangeListener(this);
+    }
+    @Override public void onViewAttachedToWindow(View v){}
+    @Override public void onViewDetachedFromWindow(View v){restore(v);}
+    @Override public boolean onPreDraw(){
         View v=target.get(),source=host.get();
-        if(v==null||source==null||failed||!enabled()||!canvas.isHardwareAccelerated()){
-            fallback(canvas);if(failed||!enabled())restore(v);return;
-        }
-        if(recording){fallback(canvas);return;}
-        Rect bounds=getBounds();int w=bounds.width(),h=bounds.height();
-        if(w<=0||h<=0)return;
+        if(v==null||source==null||!enabled()||failed){restore(v);return true;}
+        if(v.getBackground()!=this){unbind(v);return true;}
+        if(!v.isShown()||!v.isAttachedToWindow())return true;
+        if(recording)return true;
         try{
+            int w=v.getWidth(),h=v.getHeight();if(w<=0||h<=0)return true;
+            v.getLocationOnScreen(a);int x=a[0],y=a[1];
+            if(x!=lastX||y!=lastY||w!=lastW||h!=lastH){stable=0;lastX=x;lastY=y;lastW=w;lastH=h;}
+            else stable++;
             long now=SystemClock.uptimeMillis();
-            PowerManager pm=(PowerManager)v.getContext().getSystemService(Context.POWER_SERVICE);
-            boolean save=pm!=null&&pm.isPowerSaveMode();
-            if(w!=width||h!=height||now-last>(save?150:48)){
+            // Keep a valid previous image through the native slide-in animation. Never
+            // traverse another view tree from Drawable.draw or change a window background.
+            if(stable<2&&ready&&w==width&&h==height){v.postInvalidateDelayed(48);return true;}
+            if(!ready||w!=width||h!=height||now-last>=100){
                 width=w;height=h;pad=Math.round(48*density);
                 int rw=w+2*pad,rh=h+2*pad;
-                node.setPosition(0,0,rw,rh);
-                v.getLocationOnScreen(a);source.getLocationOnScreen(b);
-                Canvas rec=node.beginRecording(rw,rh);recording=true;
+                scene.setPosition(0,0,rw,rh);node.setPosition(0,0,rw,rh);
+                source.getLocationOnScreen(b);
+                Canvas rec=scene.beginRecording(rw,rh);recording=true;
                 try{
-                    rec.drawColor(dark?0xff202025:0xffeeeeef);
+                    rec.drawColor(dark?0xff242428:0xffededf0);
                     if(v.getRootView()!=source.getRootView()){
-                        rec.translate(b[0]-a[0]+pad,b[1]-a[1]+pad);source.draw(rec);
-                    }else drawBehind(rec,v,a[0]-pad,a[1]-pad,rw,rh);
-                }finally{recording=false;node.endRecording();}
+                        rec.translate(b[0]-x+pad,b[1]-y+pad);source.draw(rec);
+                    }else drawBehind(rec,v,x-pad,y-pad,rw,rh);
+                }finally{recording=false;scene.endRecording();}
+                Canvas out=node.beginRecording(rw,rh);
+                try{out.drawRenderNode(scene);}finally{node.endRecording();}
                 shader.setFloatUniform("size",w,h);shader.setFloatUniform("density",density);
                 shader.setFloatUniform("radius",Math.min(24*density,h*0.5f));
                 shader.setFloatUniform("dark",dark?1:0);shader.setFloatUniform("pad",pad);
-                shader.setFloatUniform("strengthScale",KrakenSettings.strength()/100f);
-                shader.setFloatUniform("chromatic",!save&&KrakenSettings.chromatic()?1:0);
-                shader.setFloatUniform("frost",save?1:0);
+                shader.setFloatUniform("strengthScale",KrakenSettings.menuStrength()/100f);
+                shader.setFloatUniform("chromatic",KrakenSettings.chromatic()?1:0);
+                shader.setFloatUniform("frost",0);
                 RenderEffect effect=RenderEffect.createRuntimeShaderEffect(shader,"scene");
-                if(KrakenSettings.blur()&&!save){
-                    float blur=KrakenSettings.blurAmount()*density;
-                    if(blur>0)effect=RenderEffect.createChainEffect(effect,RenderEffect.createBlurEffect(blur,blur,Shader.TileMode.CLAMP));
-                }
-                node.setRenderEffect(effect);last=now;
+                float blur=KrakenSettings.menuBlur()*density;
+                if(blur>0)effect=RenderEffect.createChainEffect(effect,RenderEffect.createBlurEffect(blur,blur,Shader.TileMode.CLAMP));
+                node.setRenderEffect(effect);last=now;ready=true;v.invalidate();
             }
-            int count=canvas.save();
-            canvas.translate(bounds.left-pad,bounds.top-pad);
-            canvas.drawRenderNode(node);canvas.restoreToCount(count);
-            if(v.isShown())v.postInvalidateDelayed(save?150:48);
-        }catch(RuntimeException|LinkageError e){failed=true;fallback(canvas);restore(v);Log.w("KrakenGlass","Panel rendering failed",e);}
+            v.postInvalidateDelayed(100);
+        }catch(RuntimeException|LinkageError e){failed=true;restore(v);Log.w("KrakenGlass","Panel preparation failed",e);}
+        return true;
+    }
+    @Override public void draw(Canvas canvas){
+        if(!ready||failed||!canvas.isHardwareAccelerated()){fallback(canvas);return;}
+        int count=canvas.save();try{
+            canvas.translate(getBounds().left-pad,getBounds().top-pad);canvas.drawRenderNode(node);
+        }catch(RuntimeException|LinkageError e){failed=true;}
+        finally{canvas.restoreToCount(count);}
+        if(failed)fallback(canvas);
     }
     private void drawBehind(Canvas c,View branch,int ox,int oy,int w,int h){
         ViewParent p=branch.getParent();if(!(p instanceof ViewGroup))return;
