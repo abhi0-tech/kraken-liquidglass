@@ -50,7 +50,7 @@ final class GlassShader {
         "}\n" +
         "half3 adaptiveTint(half3 c) {\n" +
         " float lum=dot(float3(c),float3(0.2126,0.7152,0.0722));\n" +
-        " float weight=mix(0.24+0.36*(1.0-lum),0.36+0.80*smoothstep(0.28,0.90,lum),dark)*tintAmount;\n" +
+        " float weight=mix(0.32+2.35*(1.0-smoothstep(0.12,0.78,lum)),0.36+0.80*smoothstep(0.28,0.90,lum),dark)*tintAmount;\n" +
         " return mix(c,mix(half3(0.96,0.97,0.99),half3(0.07,0.08,0.10),half(dark)),half(weight));\n" +
         "}\n" +
         "half4 barAt(float2 p) {\n" +
@@ -103,7 +103,8 @@ final class GlassShader {
     // YouTube can be dark while the Activity/PopupWindow configuration is light.
     // For a transparent content host, composite its untouched glyphs over glass.
     static final String PANEL_COMPOSITE =
-        "uniform shader scene; uniform shader backdrop; uniform float2 size; uniform float radius; uniform float density; uniform float dark; uniform float strengthScale; uniform float chromatic; uniform float opacity;\n"+
+        "uniform shader scene; uniform shader backdrop; uniform shader video; uniform float4 videoArea; uniform float hasVideo; uniform float2 size; uniform float radius; uniform float density; uniform float dark; uniform float strengthScale; uniform float chromatic; uniform float opacity;\n"+
+        "half3 sampleBackdrop(float2 p){if(hasVideo>0.5&&p.x>=videoArea.x&&p.y>=videoArea.y&&p.x<videoArea.z&&p.y<videoArea.w)return video.eval(p).rgb;return backdrop.eval(p).rgb;}\n"+
         "float2 vote(float2 uv){half4 s=scene.eval(size*uv); float3 rgb=float3(s.rgb)/max(float(s.a),0.001); float lum=dot(rgb,float3(0.2126,0.7152,0.0722)); float neutral=1.0-smoothstep(0.08,0.20,max(rgb.r,max(rgb.g,rgb.b))-min(rgb.r,min(rgb.g,rgb.b))); return float2((1.0-smoothstep(0.09,0.33,lum)-smoothstep(0.67,0.92,lum))*float(s.a)*neutral,float(s.a));}\n"+
         "half4 main(float2 p){\n"+
         " half4 src=scene.eval(p); float3 rgb=float3(src.rgb)/max(float(src.a),0.001);\n"+
@@ -116,9 +117,9 @@ final class GlassShader {
         " float2 n=sign(d)*max(q,0.0); if(length(n)<0.001)n=q.x>q.y?float2(sign(d.x),0.0):float2(0.0,sign(d.y)); n=n/max(length(n),0.001);\n"+
         " float depth=min(22.0*density,0.22*min(size.x,size.y)); float t=clamp(-e/max(depth,1.0),0.0,1.0);\n"+
         " float profile=mix(1.0-sqrt(max(0.0,t*(2.0-t))),pow(1.0-t,1.6),0.52); float bend=min(18.0*density,depth*0.92*strengthScale*profile);\n"+
-        " float2 samplePos=p-n*bend; half3 c=backdrop.eval(samplePos).rgb; if(chromatic>0.5&&bend>0.25){float2 delta=n*min(1.2,bend*0.035); c=mix(c,half3(backdrop.eval(samplePos+delta).r,c.g,backdrop.eval(samplePos-delta).b),half(0.35));}\n"+
+        " float2 samplePos=p-n*bend; half3 c=sampleBackdrop(samplePos); if(chromatic>0.5&&bend>0.25){float2 delta=n*min(1.2,bend*0.035); c=mix(c,half3(sampleBackdrop(samplePos+delta).r,c.g,sampleBackdrop(samplePos-delta).b),half(0.35));}\n"+
         " float lum=dot(float3(c),float3(0.2126,0.7152,0.0722)); half3 tint=mix(half3(0.97,0.98,0.99),half3(0.045,0.05,0.065),half(isDark));\n"+
-        " float tintWeight=clamp(opacity+0.17*mix(1.0-lum,lum,isDark),0.0,0.90); c=mix(c,tint,half(tintWeight));\n"+
+        " float tintWeight=clamp(mix(max(opacity,0.49)+0.21*(1.0-lum),opacity+0.14*lum,isDark),0.0,0.90); c=mix(c,tint,half(tintWeight));\n"+
         " float edge=clamp(1.0+e/max(1.3*density,1.0),0.0,1.0); float bevel=clamp(1.0+e/max(5.0*density,1.0),0.0,1.0); float highlight=max(dot(n,float2(-0.707,-0.707)),0.0);\n"+
         " half3 glass=mix(c,half3(0.14,0.16,0.20),half(bevel*bevel*0.10*(1.0-isDark)));\n"+
         " glass=mix(glass,half3(0.96,0.97,1.0),half(edge*(0.24+0.38*highlight)+bevel*bevel*(0.04+0.08*highlight)));\n"+

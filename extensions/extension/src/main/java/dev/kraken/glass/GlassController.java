@@ -57,6 +57,9 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     private int lastDragTab=-1;
     private boolean dragging, shorts, modal;
     private long recoveryUntil;
+    private boolean recoverShorts;
+    private float recoverAlpha=1f,recoverY;
+    private WeakReference<View> recoverContainer=new WeakReference<>(null);
     private float normalTabHeight;
     private boolean retryPosted;
     private long selectionPulse;
@@ -342,22 +345,41 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         try{
             if(!KrakenSettings.enabled()){modal=false;restore();return true;}
             boolean previousModal=modal;
-            modal=PanelGlass.inspect(bar.getRootView());
+            View currentRoot=bar.getRootView();
+            modal=PanelGlass.inspect(currentRoot);
+            if(!modal&&recoverShorts&&SystemClock.uptimeMillis()<recoveryUntil
+                    &&PlayerClearance.isShorts(currentRoot,bar)&&bar.isAttachedToWindow()){
+                // The native Shorts comments pane can leave its old pivot hidden.
+                // Restore only the same bar that was shown before that pane opened.
+                View container=recoverContainer.get();
+                if(container!=null&&container.getRootView()==currentRoot&&container.getVisibility()!=View.VISIBLE)
+                    container.setVisibility(View.VISIBLE);
+                if(bar.getVisibility()!=View.VISIBLE)bar.setVisibility(View.VISIBLE);
+                if(bar.getAlpha()<0.05f)bar.setAlpha(Math.max(0.1f,recoverAlpha));
+                if(bar.getTranslationY()>bar.getHeight()*0.35f)bar.setTranslationY(recoverY);
+            }
             if(modal){
                 // Give the native sheet ownership of visibility during its transition.
                 if(!previousModal){
+                    recoverShorts=shorts&&active&&bar.isAttachedToWindow();
+                    if(recoverShorts){
+                        recoverAlpha=baseAlpha;recoverY=baseY;
+                        int id=bar.getResources().getIdentifier("bottom_bar_container","id",bar.getContext().getPackageName());
+                        View container=id==0?null:currentRoot.findViewById(id);
+                        recoverContainer=new WeakReference<>(container!=null&&container.isShown()?container:null);
+                    }
                     if(active&&Math.abs(bar.getAlpha()-NATIVE_ALPHA)<0.0001f)bar.setAlpha(baseAlpha);
                     pressed=false;dragging=false;dragWindowX=Float.NaN;shieldOwned=false;
                     if(shield!=null)shield.setVisibility(View.INVISIBLE);
                     if(glass!=null)glass.invalidateSelf();
                 }
-                recoveryUntil=SystemClock.uptimeMillis()+1800;
+                recoveryUntil=SystemClock.uptimeMillis()+3000;
                 retryVisibility();
                 return true;
             }
             if(previousModal){
                 if(active&&Math.abs(bar.getAlpha()-NATIVE_ALPHA)<0.0001f)bar.setAlpha(baseAlpha);
-                restore();recoveryUntil=SystemClock.uptimeMillis()+1800;
+                restore();recoveryUntil=SystemClock.uptimeMillis()+3000;
             }
             if(!eligible()){restore();retryVisibility();return true;}
             View next=bar.getRootView();
@@ -371,7 +393,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(shield!=null)shield.setVisibility(modal?View.INVISIBLE:View.VISIBLE);
             if(modal){glass.invalidateSelf();return true;}
             if(!root.hasWindowFocus()&&glass.prepared)return true;
-            recoveryUntil=0;
+            if(!recoverShorts||SystemClock.uptimeMillis()>recoveryUntil){recoveryUntil=0;recoverShorts=false;}
             glass.update();
             clearance.apply(root,bar,bounds,density,glass.pill.isEmpty()?bounds.top:glass.oy+glass.pill.top);
             // Preserve native accessibility/input and layout; draw actual native children on the
@@ -515,7 +537,13 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             boolean capture=!prepared||moved||changed||now-lastCapture>=(save?110:(moving||c.pressed?110:42));
             if(capture){
                 Canvas sc=scene.beginRecording(w,h);
-                try{sc.drawColor(c.shorts?0xff000000:c.dark()?0xff171719:0xffeeeeef);c.drawBehind(sc,c.bar,ox,oy,w,h);}
+                try{
+                    sc.drawColor(c.shorts?0xff000000:c.dark()?0xff171719:0xffeeeeef);
+                    if(c.shorts){
+                        int saved=sc.save();sc.clipRect(0,0,w,Math.max(0f,c.bounds.top-oy-2*c.density));
+                        c.drawBehind(sc,c.bar,ox,oy,w,h);sc.restoreToCount(saved);
+                    }else c.drawBehind(sc,c.bar,ox,oy,w,h);
+                }
                 finally{scene.endRecording();}
                 Canvas lc=lens.beginRecording(w,h);
                 try{lc.drawRenderNode(scene);}finally{lens.endRecording();}
@@ -559,8 +587,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(!prepared||moved||moving||settled||configChanged||redrawIcons){
                 RenderEffect glow=null,warp=null;
                 if(KrakenSettings.glow()){
-                    float halo=Math.max(0.65f,c.density*(c.dark()?0.75f:0.45f));
-                    float glowStrength=c.dark()?0.46f:0.19f;
+                    float halo=Math.max(0.65f,c.density*(c.dark()?0.75f:0.70f));
+                    float glowStrength=c.dark()?0.46f:0.45f;
                     if(glowEffect==null||halo!=lastHalo||glowStrength!=lastGlowStrength){
                         glowShader.setFloatUniform("halo",halo);
                         glowShader.setFloatUniform("strength",glowStrength);
@@ -588,6 +616,12 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(c.modal||!prepared||!canvas.isHardwareAccelerated())return;
             int saved=canvas.save();
             try{
+                if(c.shorts&&c.root!=null){
+                    // Cover the native light-mode bottom inset, not the player or progress bar.
+                    android.graphics.Paint black=new android.graphics.Paint();black.setColor(0xff000000);
+                    float top=c.bounds.top-c.rootXY[1]-2*c.density;
+                    canvas.drawRect(0,Math.max(0,top),c.root.getWidth(),c.root.getHeight(),black);
+                }
                 canvas.translate(getBounds().left,getBounds().top);
                 canvas.drawRenderNode(lens);canvas.drawRenderNode(icons);
             }catch(RuntimeException|LinkageError e){c.fail(e);}
