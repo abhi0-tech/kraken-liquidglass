@@ -21,6 +21,7 @@ import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
+import android.widget.FrameLayout;
 import java.lang.ref.WeakReference;
 import java.util.WeakHashMap;
 
@@ -40,6 +41,12 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     private ViewTreeObserver observer;
     private WeakReference<View> selected=new WeakReference<>(null);
     private GlassOverlay glass;
+    private TouchShield shield;
+    private final int[] rootScreenXY=new int[2];
+    private boolean shieldOwned,shieldMoved,shieldMultiTouch;
+    private float shieldDownX,shieldDownY;
+    private int shieldDownTab=-1;
+    private static final float BAR_PADDING_DP=9f;
     private View root;
     private boolean active,failed,pressed,logged;
     private float dragWindowX=Float.NaN,baseScaleX,baseScaleY,baseY,baseAlpha,appliedY,scale=1;
@@ -119,6 +126,96 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         bar.postInvalidateOnAnimation();
         return consume;
     }
+    private void ensureShield(){
+        if(shield!=null&&shield.getParent()==root)return;
+        if(!(root instanceof FrameLayout))return;
+        shield=new TouchShield(bar.getContext(),this);
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT);
+        ((FrameLayout)root).addView(shield,lp);
+        shield.setElevation(100*density);
+        shield.bringToFront();
+    }
+    private void removeShield(){
+        if(shield!=null&&shield.getParent() instanceof ViewGroup)((ViewGroup)shield.getParent()).removeView(shield);
+        shield=null;shieldOwned=false;shieldMoved=false;shieldMultiTouch=false;
+    }
+    private static boolean insideRounded(RectF r,float x,float y){
+        if(r.isEmpty()||!r.contains(x,y))return false;
+        float radius=Math.min(r.width(),r.height())*0.5f*KrakenSettings.rounding()/100f;
+        float dx=Math.max(0,Math.abs(x-r.centerX())-(r.width()/2-radius));
+        float dy=Math.max(0,Math.abs(y-r.centerY())-(r.height()/2-radius));
+        return dx*dx+dy*dy<=radius*radius;
+    }
+    private boolean hitGlass(float x,float y){
+        if(!active||glass==null||!glass.prepared||!KrakenSettings.enabled()||!bar.isShown())return false;
+        if(insideRounded(bounds,x,y))return true;
+        // The animated selector can extend past the resting capsule. It is glass too.
+        return insideRounded(glass.pill,x-glass.ox,y-glass.oy);
+    }
+    private void chooseTab(int index){
+        ViewGroup group=tabs();
+        if(group==null||index<0||index>=group.getChildCount())return;
+        View target=group.getChildAt(index);
+        if(target.isEnabled()&&target.isClickable()&&target.isShown()){
+            target.post(()->{if(target.isShown()&&target.isEnabled())target.performClick();});
+        }
+    }
+    private boolean shieldTouch(MotionEvent event){
+        if(root==null)return false;
+        root.getLocationOnScreen(rootScreenXY);
+        root.getLocationInWindow(rootXY);
+        float x=event.getRawX()-(rootScreenXY[0]-rootXY[0]),y=event.getRawY()-(rootScreenXY[1]-rootXY[1]);
+        int action=event.getActionMasked();
+        if(action==MotionEvent.ACTION_DOWN){
+            shieldOwned=hitGlass(x,y);
+            if(!shieldOwned)return false; // The feed owns gestures that start outside the glass.
+            pressed=true;dragging=false;dragWindowX=Float.NaN;
+            shieldMoved=false;shieldMultiTouch=false;shieldDownX=x;shieldDownY=y;
+            shieldDownTab=nearestTab(x);lastDragTab=shieldDownTab;
+            bar.postInvalidateOnAnimation();return true;
+        }
+        if(!shieldOwned)return false;
+        switch(action){
+            case MotionEvent.ACTION_POINTER_DOWN:
+                shieldMultiTouch=true;pressed=false;dragging=false;dragWindowX=Float.NaN;break;
+            case MotionEvent.ACTION_MOVE:
+                if(!shieldMultiTouch){
+                    float dx=Math.abs(x-shieldDownX),dy=Math.abs(y-shieldDownY);
+                    int slop=android.view.ViewConfiguration.get(bar.getContext()).getScaledTouchSlop();
+                    if(dx>slop||dy>slop)shieldMoved=true;
+                    if(!dragging&&KrakenSettings.slide()&&dx>slop&&dx>dy*1.2f)dragging=true;
+                    if(dragging){
+                        dragWindowX=x;int index=nearestTab(x);
+                        if(index>=0&&index!=lastDragTab){lastDragTab=index;if(!saving())bar.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);}
+                    }
+                }
+                break;
+            case MotionEvent.ACTION_UP:
+                if(!shieldMultiTouch){
+                    if(dragging&&y>=bounds.top-24*density&&y<=bounds.bottom+24*density){
+                        dragWindowX=x;chooseTab(nearestTab(x));
+                        bar.postDelayed(()->{if(!pressed){dragWindowX=Float.NaN;bar.postInvalidateOnAnimation();}},160);
+                    }else if(!shieldMoved&&hitGlass(x,y)){chooseTab(shieldDownTab);dragWindowX=Float.NaN;}
+                    else dragWindowX=Float.NaN;
+                }else dragWindowX=Float.NaN;
+                shieldOwned=false;pressed=false;dragging=false;lastDragTab=-1;break;
+            case MotionEvent.ACTION_CANCEL:
+                shieldOwned=false;pressed=false;dragging=false;dragWindowX=Float.NaN;lastDragTab=-1;break;
+            default:break;
+        }
+        bar.postInvalidateOnAnimation();return true;
+    }
+    private static final class TouchShield extends View{
+        final GlassController controller;
+        TouchShield(Context context,GlassController controller){
+            super(context);this.controller=controller;
+            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            setFocusable(false);setClickable(false);setWillNotDraw(true);
+        }
+        @Override public boolean onTouchEvent(MotionEvent event){
+            return controller.shieldTouch(event);
+        }
+    }
     private GlassController(View bar){
         this.bar=bar;density=bar.getResources().getDisplayMetrics().density;
         power=(PowerManager)bar.getContext().getSystemService(Context.POWER_SERVICE);
@@ -179,6 +276,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         return null;
     }
     private void restore(){
+        removeShield();
         if(glass!=null){
             if(root!=null)root.getOverlay().remove(glass);
             glass.release();glass=null;
@@ -209,7 +307,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         int inset=0;
         WindowInsets wi=root.getRootWindowInsets();
         if(wi!=null)inset=wi.getInsets(WindowInsets.Type.navigationBars()).bottom;
-        float opticalPadding=3*density*scale;
+        float opticalPadding=BAR_PADDING_DP*density*scale;
         float edge=rootXY[1]+root.getHeight()-inset;
         float desiredBottom=edge-KrakenSettings.gap()*density;
         // Native hit targets and displayed tabs move together. Never move the native bar down
@@ -233,6 +331,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             root=next;
             if(!position()){restore();return true;}
             if(glass==null){glass=new GlassOverlay(this);root.getOverlay().add(glass);}
+            ensureShield();
             glass.update();
             // Preserve native accessibility/input and layout; draw actual native children on the
             // optical layer. A non-zero alpha avoids marking the interactive views invisible.
@@ -261,7 +360,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         int index=g.indexOfChild(branch);
         for(int i=0;i<g.getChildCount();i++){
             View sibling=g.getChildAt(i);
-            if(sibling==branch||sibling.getVisibility()!=View.VISIBLE||sibling.getAlpha()<=0
+            if(sibling==branch||sibling==shield||sibling.getVisibility()!=View.VISIBLE||sibling.getAlpha()<=0
                 ||sibling.getZ()>branch.getZ()||(sibling.getZ()==branch.getZ()&&i>=index))continue;
             sibling.getLocationInWindow(xy);int x=xy[0]-ox,y=xy[1]-oy;
             if(x>=width||y>=height||x+sibling.getWidth()<=0||y+sibling.getHeight()<=0)continue;
@@ -311,14 +410,14 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 float slot=tab.width();
                 float center=Float.isNaN(c.dragWindowX)?tab.centerX():c.dragWindowX;
                 center=Math.max(c.bounds.left+slot/2,Math.min(c.bounds.right-slot/2,center));
-                float inset=2*c.density*c.scale;
-                float targetL=center-slot/2+inset,targetR=center+slot/2-inset;
+                float sideInset=0.5f*c.density*c.scale;
+                float targetL=Math.max(c.bounds.left+sideInset,center-slot/2),targetR=Math.min(c.bounds.right-sideInset,center+slot/2);
                 if(changed)left.velocity=right.velocity=0;
                 left.step(targetL,c.dragging?32:26,dt);right.step(targetR,c.dragging?32:26,dt);
                 float expandX=(right.value-left.value)*0.15f*l,expandY=c.bounds.height()*0.28f*l;
-                float restInset=inset*(1-l);
-                pill.set(left.value+restInset-expandX-ox,capsule.top+restInset-expandY,
-                         right.value-restInset+expandX-ox,capsule.bottom-restInset+expandY);
+                float verticalInset=1.5f*c.density*c.scale*(1-l);
+                pill.set(left.value-expandX-ox,capsule.top+verticalInset-expandY,
+                         right.value+expandX-ox,capsule.bottom-verticalInset+expandY);
                 moving|=left.moving(targetL)||right.moving(targetR);
             }else pill.setEmpty();
             boolean capture=!prepared||moved||changed||now-lastCapture>=(save?110:(moving||c.pressed?110:42));

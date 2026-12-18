@@ -36,7 +36,7 @@ public final class GlassBridge {
         publisher=new java.lang.ref.WeakReference<>(owner);kind=type;nativeHeight=height;
         int extra=0;
         if(Build.VERSION.SDK_INT>=33&&KrakenSettings.enabled()&&height>0){
-            extra=Math.max(0,Math.round((KrakenSettings.gap()+10)*density-height*(1-KrakenSettings.size()/100f)));
+            extra=Math.max(0,Math.round((KrakenSettings.gap()+22)*density-height*(1-KrakenSettings.size()/100f)));
         }
         reportedHeight=height+extra;
         return reportedHeight;
@@ -45,7 +45,7 @@ public final class GlassBridge {
         Object owner=publisher.get();Enum<?> type=kind;
         if(owner==null||type==null||nativeHeight<=0)return;
         int target=nativeHeight;
-        if(KrakenSettings.enabled())target+=Math.max(0,Math.round((KrakenSettings.gap()+10)*density-nativeHeight*(1-KrakenSettings.size()/100f)));
+        if(KrakenSettings.enabled())target+=Math.max(0,Math.round((KrakenSettings.gap()+22)*density-nativeHeight*(1-KrakenSettings.size()/100f)));
         if(target==reportedHeight)return;
         try{
             java.lang.reflect.Method m=owner.getClass().getDeclaredMethod("f",type.getDeclaringClass(),int.class);
