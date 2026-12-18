@@ -39,10 +39,12 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private static final WeakHashMap<View,WeakReference<View>> visibleSheets=new WeakHashMap<>();
     private static final WeakHashMap<View,PanelGlass> installed=new WeakHashMap<>();
     private static final WeakHashMap<View,PanelGlass> byHost=new WeakHashMap<>();
-    private static final String[] SHEETS={"design_bottom_sheet","bottom_sheet_container",
-        "bottom_sheet_modal_container_contents","rounded_corners_bottom_sheet","share_panel",
-        "share_panel_container","unified_share_panel","player_settings_menu","bottom_sheet_contents",
-        "engagement_panel","engagement_panel_content","engagement_panel_wrapper"};
+    // Only explicit menu IDs are safe in the activity. Generic containers
+    // can also be persistent parts of the watch page.
+    private static final String[] SHEETS={"player_settings_menu","share_panel",
+        "share_panel_container","unified_share_panel"};
+    private static final String[] POPUP_SHEETS={"design_bottom_sheet","bottom_sheet_container",
+        "bottom_sheet_modal_container_contents","rounded_corners_bottom_sheet","bottom_sheet_contents"};
     private final WeakReference<View> target;
     private Frame frame;
     private VideoFrame videoFrame;
@@ -228,7 +230,11 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                     try{
                         if(!showing.getAsBoolean()||!enabled()||++attempts>45)done=true;
                         else{
+                            if(decor.getRootView()==host.getRootView()){
+                                observer.removeOnPreDrawListener(this);return true;
+                            }
                             View sheet=findSheet(decor);
+                            if(sheet==null)sheet=findSheet(decor,POPUP_SHEETS);
                             if(!dialog&&decor.getHeight()<host.getHeight()*0.94f)sheet=decor;
                             if(sheet==null&&(!dialog||decor.getHeight()<host.getHeight()*0.90f))
                                 sheet=dialog?decor.findViewById(android.R.id.content):decor;
@@ -253,7 +259,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                 View candidate=sheet;candidate.post(()->{if(candidate.isShown())install(candidate,root);});
             }
         }
-        if(sheet!=null&&actuallyVisible(sheet)&&validSurface(sheet,root))return true;
+        if(sheet!=null&&actuallyVisible(sheet)&&validSurface(sheet,root)&&safePanel(sheet,root))return true;
         // A fullscreen share wrapper is a modal, but is not itself a glass panel.
         int id=root.getResources().getIdentifier("unified_share_panel","id",root.getContext().getPackageName());
         View share=id==0?null:root.findViewById(id);
@@ -268,14 +274,17 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         return true;
     }
     private static View findSheet(View root){
-        for(String name:SHEETS){
+        return findSheet(root,SHEETS);
+    }
+    private static View findSheet(View root,String[] ids){
+        for(String name:ids){
             int id=root.getResources().getIdentifier(name,"id",root.getContext().getPackageName());
             if(id==0)continue;
             View v=root.findViewById(id);
             if(!(v instanceof ViewGroup)||!actuallyVisible(v))continue;
             if(validSurface(v,root))return innerSurface(v);
             // Android's bounded sheet may live inside a full-window share wrapper.
-            if(name.equals("unified_share_panel")||name.startsWith("engagement_panel")){
+            if(name.equals("unified_share_panel")){
                 View inner=boundedChild((ViewGroup)v,root,0);
                 if(inner!=null)return innerSurface(inner);
             }
@@ -285,7 +294,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private static boolean validSurface(View v,View root){
         Rect r=new Rect();
         return v.getGlobalVisibleRect(r)&&r.height()>48*v.getResources().getDisplayMetrics().density
-            &&(v.getHeight()<root.getHeight()*0.94f||isEngagement(v)&&r.height()<root.getHeight()*0.94f)&&v.getWidth()>root.getWidth()*0.35f;
+            &&v.getHeight()<root.getHeight()*0.90f&&v.getWidth()>root.getWidth()*0.35f;
     }
     private static View boundedChild(ViewGroup group,View root,int depth){
         if(depth>5)return null;
@@ -334,7 +343,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     }
     private static boolean install(View v,View host){
         if(!enabled()||v==host||!v.isAttachedToWindow()||!v.isHardwareAccelerated()||v.getWidth()<80||v.getHeight()<48)return false;
-        if(v.getHeight()>host.getHeight()*0.94f&&!isEngagement(v))return false;
+        if(!safePanel(v,host))return false;
         PanelGlass previous=byHost.get(host);
         if(previous!=null){
             View old=previous.target.get();
@@ -418,12 +427,25 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         }
         return found;
     }
-    private static boolean isEngagement(View v){
-        for(View node=v;node!=null;){
+    private static boolean containsPlayer(View v){
+        // A player may attach its surface after the sheet has been measured.
+        if(v instanceof android.view.SurfaceView||v instanceof android.view.TextureView)return true;
+        if(v instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)v;
+            for(int i=0;i<group.getChildCount();i++)
+                if(containsPlayer(group.getChildAt(i)))return true;
+        }
+        return false;
+    }
+    private static boolean safePanel(View v,View host){
+        if(v==host||v.getHeight()>=host.getHeight()*0.90f||containsPlayer(v))return false;
+        if(v.getRootView()!=host.getRootView())return true;
+        for(View node=v;node!=null&&node!=host;){
             if(node.getId()>0)try{
-                if(node.getResources().getResourceEntryName(node.getId()).startsWith("engagement_panel"))return true;
+                String name=node.getResources().getResourceEntryName(node.getId());
+                for(String id:SHEETS)if(id.equals(name))return true;
             }catch(android.content.res.Resources.NotFoundException ignored){}
-            ViewParent p=node.getParent();node=p instanceof View?(View)p:null;
+            ViewParent parent=node.getParent();node=parent instanceof View?(View)parent:null;
         }
         return false;
     }
@@ -440,7 +462,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     }
     private void attachNativeBackground(View v){
         // Keep baked surface pixels for the compositor's foreground mask.
-        if(isEngagement(v)||paintedContent(v,0))return;
+        if(paintedContent(v,0))return;
         // Prefer replacing a real native panel drawable. No RenderEffect is
         // applied to glyphs/icons in this path, including white share-app logos.
         boolean found=visibleBackground(v);
@@ -448,7 +470,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         // PopupBackgroundView can contain the original rounded opaque plate.
         // Clear only a close-fitting ancestor, preserving its layout and padding.
         for(ViewParent p=v.getParent();p instanceof View;p=p.getParent()){
-            View wrapper=(View)p;if(wrapper==host.get())break;
+            View wrapper=(View)p;if(wrapper==host.get()||wrapper.getRootView()==host.get()||containsPlayer(wrapper))break;
             if(wrapper.getWidth()>v.getWidth()*1.18f||wrapper.getHeight()>v.getHeight()*1.20f)break;
             if(wrapper.getBackground()!=null)clearBackground(wrapper);
         }
@@ -500,7 +522,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     @Override public void onViewDetachedFromWindow(View v){restore(v);}
     @Override public boolean onPreDraw(){
         View v=target.get(),h=host.get();
-        if(v==null||h==null||!enabled()||!actuallyVisible(v)){restore(v);return true;}
+        if(v==null||h==null||!enabled()||!actuallyVisible(v)||!safePanel(v,h)){restore(v);return true;}
         try{
             int w=v.getWidth(),height=v.getHeight();if(w<=0||height<=0)return true;
             v.getLocationOnScreen(xy);int x=xy[0],y=xy[1];
