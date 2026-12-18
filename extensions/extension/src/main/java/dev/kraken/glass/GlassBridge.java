@@ -1,0 +1,26 @@
+package dev.kraken.glass;
+
+import android.os.Build;
+import android.view.MotionEvent;
+import android.view.View;
+import android.util.Log;
+
+/** No references to the official Morphe runtime. All Android 13 APIs are isolated. */
+public final class GlassBridge {
+    private GlassBridge() {}
+    public static void attach(View bar) {
+        if (Build.VERSION.SDK_INT < 33 || bar == null) return;
+        try { GlassController.attach(bar); }
+        catch (RuntimeException | LinkageError e) { Log.w("KrakenGlass", "Stock navigation retained", e); }
+    }
+    public static void selected(View tab, boolean selected) {
+        if (Build.VERSION.SDK_INT < 33 || tab == null) return;
+        try { GlassController.selection(tab, selected); }
+        catch (RuntimeException | LinkageError e) { Log.w("KrakenGlass", "Selection hook failed", e); }
+    }
+    public static void touch(View bar, MotionEvent event) {
+        if (Build.VERSION.SDK_INT < 33 || bar == null || event == null) return;
+        try { GlassController.touch(bar, event); }
+        catch (RuntimeException | LinkageError e) { Log.w("KrakenGlass", "Touch hook failed", e); }
+    }
+}
