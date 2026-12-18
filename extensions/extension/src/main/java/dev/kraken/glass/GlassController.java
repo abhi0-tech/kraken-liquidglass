@@ -336,6 +336,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             ensureShield();
             if(shield!=null)shield.setVisibility(modal?View.INVISIBLE:View.VISIBLE);
             if(modal){glass.invalidateSelf();return true;}
+            if(!root.hasWindowFocus()&&glass.prepared)return true;
             glass.update();
             clearance.apply(root,bar,bounds,density,glass.pill.isEmpty()?bounds.top:glass.oy+glass.pill.top);
             // Preserve native accessibility/input and layout; draw actual native children on the
@@ -420,7 +421,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 float center=Float.isNaN(c.dragWindowX)?tab.centerX():c.dragWindowX;
                 float innerPadding=2*c.density*c.scale;
                 float pillHeight=Math.min(c.bounds.height()-2*innerPadding,tab.height()+6*c.density*c.scale);
-                float pillWidth=Math.min(c.bounds.width()-2*innerPadding,Math.max(slot*1.18f,pillHeight*1.45f));
+                float pillWidth=Math.min(c.bounds.width()-2*innerPadding,Math.max(slot*1.18f,pillHeight*1.65f));
                 float minX=c.bounds.left+innerPadding,maxX=c.bounds.right-innerPadding;
                 center=Math.max(minX+pillWidth/2,Math.min(maxX-pillWidth/2,center));
                 float halfRest=pillWidth/2;
@@ -430,7 +431,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 float speed=Math.min(1,Math.abs(left.velocity)/(950*c.density));
                 float targetStretch=save?0:Math.min(0.22f,speed*0.20f+pulse*0.10f);
                 stretch.step(targetStretch,22,dt,0.85f);
-                float targetHalf=halfRest*(1+0.20f*l+Math.max(0,stretch.value));
+                float targetHalf=halfRest*(1+0.27f*l+Math.max(0,stretch.value));
                 right.step(targetHalf,22,dt,save?1:0.85f);
                 // At rest the lens is fully inside the bar. Only the active optical lift
                 // can overhang vertically, and never outside the screen horizontally.
@@ -442,7 +443,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 half=Math.min(half,(activeMax-activeMin)/2);
                 middle=Math.max(activeMin+half,Math.min(activeMax-half,middle));
                 float cy=capsule.centerY()-2*c.density*l;
-                float renderedHeight=pillHeight*(1+0.40f*l);
+                float renderedHeight=pillHeight*(1+0.28f*l);
                 pill.set(middle-half-ox,cy-renderedHeight/2,middle+half-ox,cy+renderedHeight/2);
                 moving|=stretch.moving(targetStretch)||left.moving(center)||right.moving(targetHalf);
             }else pill.setEmpty();
@@ -493,8 +494,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(!prepared||moved||moving||settled||configChanged||redrawIcons){
                 RenderEffect glow=null,warp=null;
                 if(KrakenSettings.glow()){
-                    float halo=Math.max(0.65f,c.density*(c.dark()?0.75f:0.35f));
-                    float glowStrength=c.dark()?0.55f:0.12f;
+                    float halo=Math.max(0.65f,c.density*(c.dark()?1.1f:0.45f));
+                    float glowStrength=c.dark()?0.72f:0.19f;
                     if(glowEffect==null||halo!=lastHalo||glowStrength!=lastGlowStrength){
                         glowShader.setFloatUniform("halo",halo);
                         glowShader.setFloatUniform("strength",glowStrength);

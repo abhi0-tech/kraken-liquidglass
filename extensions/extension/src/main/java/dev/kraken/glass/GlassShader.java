@@ -55,7 +55,9 @@ final class GlassShader {
         " half3 c;\n" +
         " if(frost>0.5) { c=scene.eval(p+float2(pad,pad)).rgb; c=mix(c,tint,half(mix(0.38,0.52,dark))); c=rimLight(c,p,bounds,e,0.46); return half4(c*half(a),half(a)); }\n" +
         " c=optical(p,bounds,e,0.39,0.039);\n" +
-        " c=mix(c,tint,half(max(mix(0.33,0.25,dark),shorts*0.52)));\n" +
+        " float lum=dot(float3(c),float3(0.2126,0.7152,0.0722));\n" +
+        " float shade=mix(0.43,0.39,dark)+dark*0.26*smoothstep(0.35,0.85,lum)+(1.0-dark)*0.18*(1.0-smoothstep(0.12,0.65,lum));\n" +
+        " c=mix(c,tint,half(max(shade,shorts*0.58)));\n" +
         " c=rimLight(c,p,bounds,e,0.68);\n" +
         " return half4(c*half(a),half(a));\n" +
         "}\n" +

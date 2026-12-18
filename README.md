@@ -1,4 +1,4 @@
-# Kraken Liquid Glass — v0.4.1 source
+# Kraken Liquid Glass — v0.4.2 source
 
 Standalone design patch for use alongside the official patch source in Morphe Manager.
 Not affiliated with the Morphe project.
@@ -76,3 +76,8 @@ The Gradle build scaffold derives from the GPLv3 Morphe patches template. The in
 - Menu backdrop recording runs before drawing, not during Drawable.draw. Independent default menu blur of 12 dp; preserve native window background/geometry; suspend navbar composition beneath a visible in-app sheet.
 - Settings organized into Navigation bar, Navbar glass and Menus and popups pages.
 - Device validation remains necessary; separate video surfaces and unrecognized menu layouts can retain native rendering.
+
+### 0.4.2 recording follow-up
+- Menu glass uses an asynchronously acquired pre-modal window snapshot, never recursively draws the player or host view tree. Frozen during menu display, native fallback when capture is unavailable. Menus retain the independent blur and refraction controls.
+- Verified original Shorts binary XML identifies the full native controls overlay (not the video). Apply layout clearance to that overlay and independently correct the progress presenter only if it still overlaps.
+- Contrast-adaptive navbar tint and stronger subtle icon halo; wider elastic selector with reduced vertical overshoot. Device validation remains necessary.

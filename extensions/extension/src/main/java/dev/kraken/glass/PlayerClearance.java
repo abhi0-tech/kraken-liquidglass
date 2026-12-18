@@ -13,7 +13,9 @@ import java.lang.reflect.Method;
 final class PlayerClearance {
     private static WeakReference<View> shortsRoot=new WeakReference<>(null);
     private final java.util.WeakHashMap<View,float[]> movedControls=new java.util.WeakHashMap<>();
-    private static final String[] SHORT_CONTROLS={"reel_player_footer_container","reel_bottom_action_bar_container","reel_right_byline_container","reel_progress_bar"};
+    private WeakReference<View> adjustedOverlay=new WeakReference<>(null);
+    private int overlayBase,overlayApplied;
+    private static final String[] SHORT_CONTROLS={"reel_progress_bar"};
     private static Field miniHeight,miniEnabled,miniNav,miniContainer;
     private static Method miniSetHeight;
     private static boolean searchedMini;
@@ -32,15 +34,54 @@ final class PlayerClearance {
     }
     void apply(View root,View bar,RectF glass,float density,float liftedTop){
         if(root==null)return;
-        if(isShorts(root,bar))applyShorts(glass.top-4*density,density);else restoreShorts();
+        if(isShorts(root,bar))applyShorts(glass.top-5*density,density);else restoreShorts();
         applyMini(root,glass.top-8*density,density);
     }
     private void applyShorts(float ceiling,float density){
         View fragment=shortsRoot.get();if(fragment==null)return;
+        // The original 21.35.448 layout has a full MATCH_PARENT FrameLayout
+        // reel_player_overlay_container containing delegated controls, footer and
+        // progress; the video itself is outside this overlay. Re-measure that
+        // container instead of translating isolated nested controls into a clip.
+        int overlayId=fragment.getResources().getIdentifier("reel_player_overlay_container","id",fragment.getContext().getPackageName());
+        View overlay=overlayId==0?null:findLargest(fragment,overlayId);
+        if(overlay!=null&&overlay.getLayoutParams() instanceof android.widget.FrameLayout.LayoutParams
+            &&overlay.getLayoutParams().height==ViewGroup.LayoutParams.MATCH_PARENT
+            &&overlay.getHeight()>fragment.getHeight()/3){
+            android.widget.FrameLayout.LayoutParams lp=(android.widget.FrameLayout.LayoutParams)overlay.getLayoutParams();
+            if(adjustedOverlay.get()!=overlay){
+                restoreOverlay();adjustedOverlay=new WeakReference<>(overlay);
+                overlayBase=overlayApplied=lp.bottomMargin;
+                Log.i("KrakenGlass","Shorts controls overlay "+overlay.getWidth()+"x"+overlay.getHeight());
+            }
+            if(lp.bottomMargin!=overlayApplied){overlayBase=overlayApplied=lp.bottomMargin;}
+            if(overlay.isLayoutRequested())return;
+            overlay.getLocationInWindow(xy);
+            int baselineBottom=xy[1]+overlay.getHeight()+overlayApplied-overlayBase;
+            float safe=ceiling;
+            for(ViewParent p=overlay.getParent();p instanceof ViewGroup;p=p.getParent()){
+                ViewGroup parent=(ViewGroup)p;
+                if(parent.getClipChildren()||parent.getClipToPadding()){
+                    parent.getLocationInWindow(xy);
+                    safe=Math.min(safe,xy[1]+parent.getHeight()-(parent.getClipToPadding()?parent.getPaddingBottom():0));
+                }
+                if(parent==fragment)break;
+            }
+            // Reserve a small footer inset even if native video room already fits the bar.
+            // The title/audio elements extend past the nominal delegated footer boundary.
+            int correction=Math.max(Math.round(14*density),Math.round(baselineBottom-safe+8*density));
+            correction=Math.min(Math.round(76*density),correction);
+            int next=overlayBase+correction;
+            if(Math.abs(lp.bottomMargin-next)>2){
+                lp.bottomMargin=next;overlayApplied=next;
+                overlay.setLayoutParams(lp);
+                return; // wait for native layout before evaluating the progress presenter
+            }
+        }else restoreOverlay();
         java.util.ArrayList<View> targets=new java.util.ArrayList<>();
         for(String name:SHORT_CONTROLS){
             int id=fragment.getResources().getIdentifier(name,"id",fragment.getContext().getPackageName());
-            View v=id==0?null:findVisible(fragment,id);
+            View v=id==0?null:findLargest(overlay!=null?overlay:fragment,id);
             if(v==null||!v.isShown()||v.getHeight()==0||v.getHeight()>fragment.getHeight()*0.6f)continue;
             boolean nested=false;for(View parent:targets)if(contains(parent,v)){nested=true;break;}
             if(!nested)targets.add(v);
@@ -65,19 +106,34 @@ final class PlayerClearance {
             state[1]=next;
         }
     }
-    private static View findVisible(View v,int id){
-        if(v==null||!v.isShown()||v.getAlpha()==0)return null;
-        if(v.getId()==id&&v.getGlobalVisibleRect(new android.graphics.Rect()))return v;
-        if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;
-            for(int i=0;i<g.getChildCount();i++){View found=findVisible(g.getChildAt(i),id);if(found!=null)return found;}
+    private static View findLargest(View root,int id){
+        if(root==null||!root.isShown()||root.getAlpha()==0)return null;
+        View best=root.getId()==id&&root.getWidth()>0&&root.getHeight()>0?root:null;
+        if(root instanceof ViewGroup){ViewGroup g=(ViewGroup)root;
+            for(int i=0;i<g.getChildCount();i++){
+                View candidate=findLargest(g.getChildAt(i),id);
+                if(candidate!=null&&(best==null||area(candidate)>area(best)))best=candidate;
+            }
         }
-        return null;
+        return best;
+    }
+    private static long area(View v){
+        android.graphics.Rect r=new android.graphics.Rect();
+        return v.getGlobalVisibleRect(r)?(long)r.width()*r.height():0;
+    }
+    private void restoreOverlay(){
+        View v=adjustedOverlay.get();
+        if(v!=null&&v.getLayoutParams() instanceof android.widget.FrameLayout.LayoutParams){
+            android.widget.FrameLayout.LayoutParams lp=(android.widget.FrameLayout.LayoutParams)v.getLayoutParams();
+            if(lp.bottomMargin==overlayApplied&&overlayBase!=overlayApplied){lp.bottomMargin=overlayBase;v.setLayoutParams(lp);}
+        }
+        adjustedOverlay=new WeakReference<>(null);
     }
     private void restoreControl(View v){
         float[] state=movedControls.remove(v);
         if(v!=null&&state!=null&&Math.abs(v.getTranslationY()-state[1])<0.75f)v.setTranslationY(state[0]);
     }
-    private void restoreShorts(){for(View v:new java.util.ArrayList<>(movedControls.keySet()))restoreControl(v);}
+    private void restoreShorts(){restoreOverlay();for(View v:new java.util.ArrayList<>(movedControls.keySet()))restoreControl(v);}
     private void roundMini(View root,float density) throws ReflectiveOperationException{
         if(miniContainer==null)return;
         Object ref=miniContainer.get(null);

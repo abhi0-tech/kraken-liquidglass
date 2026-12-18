@@ -13,7 +13,7 @@ public final class GlassBridge {
         // A chained constructor can return while the outer constructor is still initializing.
         // Posting ensures layout and native listeners are ready before installing the renderer.
         bar.post(() -> {
-            try { KrakenSettings.init(bar.getContext()); GlassController.attach(bar); refreshBottomRoom(); }
+            try { KrakenSettings.init(bar.getContext()); PanelGlass.watch(bar.getContext()); GlassController.attach(bar); refreshBottomRoom(); }
             catch (RuntimeException | LinkageError e) { Log.w("KrakenGlass", "Stock navigation retained", e); }
         });
     }
