@@ -17,10 +17,10 @@ patches {
     about {
         name = "Kraken Liquid Glass"
         description = "Experimental native refractive navigation glass"
-        source = "local"
+        source = "https://github.com/abhi0-tech/kraken-liquidglass"
         author = "Kraken"
         contact = "na"
-        website = "na"
+        website = "https://github.com/abhi0-tech/kraken-liquidglass"
         license = "GPLv3"
     }
 }

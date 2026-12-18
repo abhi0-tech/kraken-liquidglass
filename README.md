@@ -25,6 +25,17 @@ Not affiliated with the Morphe project.
 
 - v0.3.4 replaces the mini-player translation with Morphe’s coordinated miniplayer bounds setter, and adjusts Shorts through its native margin callbacks instead of padding the root. The navbar is slimmer, the pill still covers the tab, and light mode uses a restrained contrast halo with a brighter lens. The settings entry uses a theme-tinted 24 dp stencil from design/kraken-settings.svg.
 
+## Install and receive updates through Morphe Manager
+
+Add the repository as a **Remote** patch source:
+
+- [Add Kraken Liquid Glass to Morphe](https://morphe.software/add-source?github=abhi0-tech/kraken-liquidglass&name=Kraken%20Liquid%20Glass)
+- Repository URL: `https://github.com/abhi0-tech/kraken-liquidglass`
+
+The repository must be public for unauthenticated Manager downloads. In Expert mode enable experimental app versions if prompted. Keep the official Morphe source and select Kraken alongside it; disable the competing official Glass navigation patch.
+
+GitHub Actions verifies each build on main and publishes the `.mpp` as a versioned release when `gradle.properties` contains a new version. Existing published releases are immutable. Manager can fetch newer releases from the same source; applying changes still requires patching and installing the updated app.
+
 ## Build locally
 Install JDK 21 (as used by the template), Android SDK using the currently required compile platform from the Morphe Gradle plugin, and set ANDROID_HOME. Internet access to Gradle, Gradle Plugin Portal, Google and Maven Central is required.
 

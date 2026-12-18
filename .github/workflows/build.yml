@@ -4,7 +4,7 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
   packages: read
 concurrency:
   group: kraken-build-${{ github.ref }}
@@ -42,3 +42,31 @@ jobs:
           path: patches/build/libs/*.mpp
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish versioned Morphe release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(sed -nE 's/^version[[:space:]]*=[[:space:]]*([^[:space:]]+).*$/\1/p' gradle.properties)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid release version: $version"; exit 1; }
+          tag="v$version"
+          bundle="patches/build/libs/patches-$version.mpp"
+          test -s "$bundle"
+          if gh release view "$tag" --json isDraft >/dev/null 2>&1; then
+            if [[ "$(gh release view "$tag" --json isDraft --jq '.isDraft')" != "true" ]]; then
+              echo "Release $tag already published; increment gradle.properties version to publish a new release."
+              gh release view "$tag" --json assets --jq '.assets[].name' | grep -Fx "$(basename "$bundle")"
+              exit 0
+            fi
+            gh release upload "$tag" "$bundle" --clobber
+          else
+            gh release create "$tag" "$bundle" --target "$GITHUB_SHA" --draft \
+              --title "Kraken Liquid Glass $tag" \
+              --notes "Automated compiled patch bundle for Morphe Manager. Android 13+, YouTube 21.35.448. Device testing remains required."
+          fi
+          gh release view "$tag" --json assets --jq '.assets[].name' | grep -Fx "$(basename "$bundle")"
+          gh release edit "$tag" --draft=false --latest
+          gh release view "$tag" --json tagName,url,assets,isDraft
