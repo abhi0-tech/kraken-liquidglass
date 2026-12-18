@@ -227,7 +227,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         observer=null;restore();
     }
     private boolean saving(){return power!=null&&power.isPowerSaveMode();}
-    private boolean dark(){return shorts||(bar.getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;}
+    private boolean navigationDark;
+    private boolean dark(){return shorts||navigationDark;}
     private ViewGroup tabs(){
         if(!(bar instanceof ViewGroup))return null;
         ViewGroup g=(ViewGroup)bar;
@@ -348,7 +349,16 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(!KrakenSettings.enabled()){modal=false;restore();return true;}
             boolean previousModal=modal;
             View currentRoot=bar.getRootView();
-            modal=PanelGlass.inspect(currentRoot);
+            // External windows already handle stacking and touch interception.
+            // Keep the underlying capsule and its native alpha intact.
+            boolean external=PanelGlass.externalPopup(currentRoot);
+            modal=!external&&PanelGlass.inspect(currentRoot);
+            if(external&&active&&glass!=null&&glass.prepared&&bar.isShown()){
+                pressed=false;dragging=false;dragWindowX=Float.NaN;shieldOwned=false;
+                if(shield!=null)shield.setVisibility(View.INVISIBLE);
+                if(bar.getAlpha()!=NATIVE_ALPHA)bar.setAlpha(NATIVE_ALPHA);
+                return true;
+            }
             long now=SystemClock.uptimeMillis();
             boolean recent=lastShortsBar!=0&&now-lastShortsBar<1500&&savedRoot.get()==currentRoot;
             if(now>=recoveryUntil)recoverShorts=false;
@@ -393,6 +403,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(root!=null&&root!=next)restore();
             root=next;
             shorts=PlayerClearance.isShorts(root,bar);GlassBridge.setShortsActive(shorts);
+            if(!shorts)navigationDark=PanelGlass.navigationDark(root,bar);
             if(!position()){restore();retryVisibility();return true;}
             if(shorts&&baseAlpha>=0.05f){
                 if(savedRoot.get()!=root||recoverContainer.get()==null||!recoverContainer.get().isAttachedToWindow()){
@@ -569,7 +580,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 lastCapture=now;
             }
             long cfg=KrakenSettings.strength()+1000L*KrakenSettings.rounding()+1000000L*KrakenSettings.blurAmount()
-                +10000000000L*KrakenSettings.navbarTint()+(KrakenSettings.chromatic()?100000000L:0)+(KrakenSettings.blur()?200000000L:0)+(KrakenSettings.glow()?400000000L:0)+(save?800000000L:0)+(c.shorts?1600000000L:0);
+                +10000000000L*KrakenSettings.navbarTint()+(KrakenSettings.chromatic()?100000000L:0)+(KrakenSettings.blur()?200000000L:0)+(KrakenSettings.glow()?400000000L:0)+(save?800000000L:0)+(c.shorts?1600000000L:0)+(c.dark()?3200000000L:0);
             boolean configChanged=cfg!=lastConfig;lastConfig=cfg;
             if(!prepared||moved||moving||settled||configChanged||capture||foregroundDirty){
             shader.setFloatUniform("bounds",capsule.left,capsule.top,capsule.right,capsule.bottom);

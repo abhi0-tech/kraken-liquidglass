@@ -57,7 +57,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private final Matrix matrix=new Matrix();
     private final int[] xy=new int[2];
     private final float density;
-    private final boolean dark;
+    private boolean dark;
     private ViewTreeObserver observer;
     private int lastX=Integer.MIN_VALUE,lastY,lastW,lastH;
     private static final WeakHashMap<View,Backdrop> backdrops=new WeakHashMap<>();
@@ -191,7 +191,16 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     }
     static void watch(Context context){Activity a=owner(context);if(a!=null)resumed(a);}
     private static void freeze(View host,View external){
-        Backdrop b=backdrops.get(host);if(b!=null)b.external=new WeakReference<>(external);
+        Backdrop b=backdrops.get(host);if(b==null)return;
+        b.external=new WeakReference<>(external);
+        external.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+            public void onViewAttachedToWindow(View v){}
+            public void onViewDetachedFromWindow(View v){
+                v.removeOnAttachStateChangeListener(this);
+                if(b.external.get()==v)b.external.clear();
+                View root=b.root.get();if(root!=null)root.postInvalidateOnAnimation();
+            }
+        });
     }
     private static boolean enabled(){return KrakenSettings.enabled()&&KrakenSettings.panels();}
     private static Activity owner(Context c){
@@ -247,6 +256,10 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             });
             decor.invalidate();
         });
+    }
+    static boolean externalPopup(View root){
+        Backdrop b=backdrops.get(root);
+        return b!=null&&b.externalOpen(root);
     }
     static boolean inspect(View root){
         if(root==null)return false;
@@ -364,7 +377,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         if(frame==null||frame.w!=host.getWidth()||frame.h!=host.getHeight()){
             if(capture==null)return false;
             int[] pos=new int[2];host.getLocationOnScreen(pos);
-            Bitmap solid=Bitmap.createBitmap(2,2,Bitmap.Config.ARGB_8888);solid.eraseColor(probablyDark(v)?0xff111216:0xfff3f4f7);
+            Bitmap solid=Bitmap.createBitmap(2,2,Bitmap.Config.ARGB_8888);solid.eraseColor(probablyDark(v,host)?0xff111216:0xfff3f4f7);
             frame=new Frame(solid,pos[0],pos[1],host.getWidth(),host.getHeight());
         }
         try{
@@ -375,10 +388,24 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             return true;
         }catch(RuntimeException|LinkageError e){Log.w("KrakenGlass","Panel shader unavailable",e);return false;}
     }
-    private static boolean probablyDark(View v){
+    private static final WeakHashMap<View,Boolean> hostThemes=new WeakHashMap<>();
+    static boolean navigationDark(View root,View bar){
+        int vote=textPolarity(bar,0);
+        if(vote!=0)hostThemes.put(root,vote>0);
+        return hostDark(root);
+    }
+    private static boolean hostDark(View root){
+        Boolean cached=hostThemes.get(root);
+        if(cached!=null)return cached;
+        android.view.WindowInsetsController controller=root.getWindowInsetsController();
+        if(controller!=null)return (controller.getSystemBarsAppearance()
+                &android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS)==0;
+        return (root.getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+    }
+    private static boolean probablyDark(View v,View host){
         int vote=textPolarity(v,0);
         if(vote!=0)return vote>0;
-        return (v.getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+        return hostDark(host);
     }
     private static int textPolarity(View v,int depth){
         if(depth>6||!v.isShown())return 0;
@@ -397,7 +424,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     }
     private PanelGlass(View v,View h,Frame frame){
         target=new WeakReference<>(v);host=new WeakReference<>(h);this.frame=frame;
-        density=v.getResources().getDisplayMetrics().density;dark=probablyDark(v);
+        density=v.getResources().getDisplayMetrics().density;dark=probablyDark(v,h);
         backdrop=bitmapShader(frame.blurred(KrakenSettings.menuBlur()));videoShader=backdrop;
     }
     private static BitmapShader transparent;
@@ -566,9 +593,11 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             v.getLocationOnScreen(xy);int x=xy[0],y=xy[1];
             Backdrop b=backdrops.get(h);
             Frame fresh=b==null?null:b.clean;VideoFrame vf=b==null?null:b.video;
+            boolean nextDark=probablyDark(v,h);
+            boolean themeChanged=nextDark!=dark;dark=nextDark;
             boolean changed=fresh!=null&&fresh!=frame;
             boolean videoChanged=vf!=videoFrame;
-            if(!changed&&!videoChanged&&x==lastX&&y==lastY&&w==lastW&&height==lastH)return true;
+            if(!themeChanged&&!changed&&!videoChanged&&x==lastX&&y==lastY&&w==lastW&&height==lastH)return true;
             if(changed){frame=fresh;backdrop=bitmapShader(frame.blurred(KrakenSettings.menuBlur()));}
             if(videoChanged){videoFrame=vf;videoShader=vf!=null?bitmapShader(vf.bitmap):backdrop;}
             lastX=x;lastY=y;lastW=w;lastH=height;
