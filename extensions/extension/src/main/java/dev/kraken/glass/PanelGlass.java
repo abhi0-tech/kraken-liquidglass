@@ -5,18 +5,13 @@ import android.app.Dialog;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.res.Configuration;
-import android.graphics.Canvas;
+import android.graphics.BitmapShader;
+import android.graphics.Matrix;
 import android.graphics.Bitmap;
-import android.graphics.ColorFilter;
-import android.graphics.Paint;
-import android.graphics.PixelFormat;
 import android.graphics.Rect;
-import android.graphics.RectF;
 import android.graphics.RenderEffect;
-import android.graphics.RenderNode;
 import android.graphics.RuntimeShader;
 import android.graphics.Shader;
-import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -32,26 +27,24 @@ import java.lang.ref.WeakReference;
 import java.util.WeakHashMap;
 
 /** In-process menu backgrounds only. Native layout, content, input and dismissal stay intact. */
-final class PanelGlass extends Drawable implements ViewTreeObserver.OnPreDrawListener, View.OnAttachStateChangeListener {
+final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAttachStateChangeListener {
     private static WeakReference<Activity> activity=new WeakReference<>(null);
     private static final WeakHashMap<View,Long> scans=new WeakHashMap<>();
     private static final WeakHashMap<View,WeakReference<View>> visibleSheets=new WeakHashMap<>();
+    private static final WeakHashMap<View,PanelGlass> installed=new WeakHashMap<>();
     private static final String[] SHEETS={"design_bottom_sheet","bottom_sheet_container",
         "bottom_sheet_modal_container_contents","rounded_corners_bottom_sheet","share_panel",
         "share_panel_container","unified_share_panel","player_settings_menu","bottom_sheet_contents"};
     private final WeakReference<View> target;
     private final Frame frame;
-    private final Drawable original;
-    private final RenderNode node=new RenderNode("KrakenPanel"), scene=new RenderNode("KrakenPanelScene");
-    private final RuntimeShader shader=new RuntimeShader(GlassShader.PANEL);
-    private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final int[] a=new int[2],b=new int[2];
+    private final RuntimeShader shader=new RuntimeShader(GlassShader.PANEL_COMPOSITE);
+    private final BitmapShader backdrop;
+    private final Matrix matrix=new Matrix();
+    private final int[] xy=new int[2];
     private final float density;
     private final boolean dark;
-    private boolean failed,ready;
     private ViewTreeObserver observer;
-    private int lastX,lastY,lastW,lastH,stable;
-    private int width,height,pad;
+    private int lastX=Integer.MIN_VALUE,lastY,lastW,lastH;
     private static final WeakHashMap<View,Backdrop> backdrops=new WeakHashMap<>();
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
     private static final class Frame {
@@ -115,24 +108,40 @@ final class PanelGlass extends Drawable implements ViewTreeObserver.OnPreDrawLis
                 Dialog dialog=(Dialog)popup;Window w=dialog.getWindow();if(w==null)return;
                 View decor=w.getDecorView();Activity a=owner(dialog.getContext());if(a==null)return;
                 resumed(a);View backdrop=a.getWindow().getDecorView();freeze(backdrop,decor);
-                decor.post(()->{try{
-                    if(!dialog.isShowing()||!enabled())return;
-                    View sheet=findSheet(decor);
-                    if(sheet!=null){install(sheet,backdrop);return;}
-                    View content=decor.findViewById(android.R.id.content);
-                    // Do not recolor fullscreen dialogs, permission activities, or web pages.
-                    if(content==null||decor.getHeight()>backdrop.getHeight()*0.90f)return;
-                    install(content,backdrop);
-                }catch(RuntimeException|LinkageError e){Log.w("KrakenGlass","Dialog glass fallback",e);}});
+                watchPopup(decor,backdrop,()->dialog.isShowing(),true);
             }else if(popup instanceof PopupWindow){
                 PopupWindow p=(PopupWindow)popup;View content=p.getContentView();if(content==null)return;
                 Activity a=owner(content.getContext());if(a==null)return;
                 resumed(a);freeze(a.getWindow().getDecorView(),content);
-                content.post(()->{try{
-                    if(p.isShowing())install(content,a.getWindow().getDecorView());
-                }catch(RuntimeException|LinkageError e){Log.w("KrakenGlass","Popup glass fallback",e);}});
+                watchPopup(content,a.getWindow().getDecorView(),()->p.isShowing(),false);
             }
         }catch(RuntimeException|LinkageError e){Log.w("KrakenGlass","Panel hook unavailable",e);}
+    }
+    // Show hooks sometimes run before the sheet has measured. Observe only
+    // until a bounded native surface is available; remove the observer afterwards.
+    private static void watchPopup(View decor,View host,java.util.function.BooleanSupplier showing,boolean dialog){
+        decor.post(()->{
+            ViewTreeObserver observer=decor.getViewTreeObserver();
+            if(!observer.isAlive())return;
+            observer.addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener(){
+                int attempts;
+                @Override public boolean onPreDraw(){
+                    boolean done=false;
+                    try{
+                        if(!showing.getAsBoolean()||!enabled()||++attempts>45)done=true;
+                        else{
+                            View sheet=findSheet(decor);
+                            if(sheet==null&&(!dialog||decor.getHeight()<host.getHeight()*0.90f))
+                                sheet=dialog?decor.findViewById(android.R.id.content):decor;
+                            if(sheet!=null)done=install(sheet,host);
+                        }
+                    }catch(RuntimeException|LinkageError e){done=true;Log.w("KrakenGlass","Popup surface fallback",e);}
+                    if(done&&observer.isAlive())observer.removeOnPreDrawListener(this);
+                    return true;
+                }
+            });
+            decor.invalidate();
+        });
     }
     static boolean inspect(View root){
         if(root==null)return false;
@@ -140,116 +149,135 @@ final class PanelGlass extends Drawable implements ViewTreeObserver.OnPreDrawLis
         WeakReference<View> ref=visibleSheets.get(root);View sheet=ref==null?null:ref.get();
         if(prev==null||now-prev>=90||sheet!=null&&!sheet.isShown()){
             scans.put(root,now);sheet=findSheet(root);visibleSheets.put(root,new WeakReference<>(sheet));
-            if(sheet!=null&&enabled()&&!(sheet.getBackground() instanceof PanelGlass)){
+            if(sheet!=null&&enabled()&&!installed.containsKey(sheet)){
                 View candidate=sheet;candidate.post(()->{if(candidate.isShown())install(candidate,root);});
             }
         }
-        return sheet!=null&&sheet.isShown()&&sheet.isAttachedToWindow();
+        if(sheet!=null&&sheet.isShown()&&sheet.isAttachedToWindow())return true;
+        // A fullscreen share wrapper is a modal, but is not itself a glass panel.
+        int id=root.getResources().getIdentifier("unified_share_panel","id",root.getContext().getPackageName());
+        View share=id==0?null:root.findViewById(id);
+        return share!=null&&share.isShown()&&share.getGlobalVisibleRect(new Rect());
     }
     private static View findSheet(View root){
         for(String name:SHEETS){
             int id=root.getResources().getIdentifier(name,"id",root.getContext().getPackageName());
             if(id==0)continue;
             View v=root.findViewById(id);
-            if(v instanceof ViewGroup&&v.isShown()&&v.getAlpha()>0.05f&&v.getGlobalVisibleRect(new Rect())&&v.getHeight()>48*v.getResources().getDisplayMetrics().density
-                &&v.getHeight()<root.getHeight()*0.92f&&v.getWidth()>root.getWidth()*0.35f
-                &&(v.getBackground()!=null||name.equals("design_bottom_sheet")))return v;
+            if(!(v instanceof ViewGroup)||!v.isShown()||v.getAlpha()<0.05f)continue;
+            if(validSurface(v,root))return innerSurface(v);
+            // Android's bounded sheet may live inside a full-window share wrapper.
+            if(name.equals("unified_share_panel")){
+                View inner=boundedChild((ViewGroup)v,root,0);
+                if(inner!=null)return innerSurface(inner);
+            }
         }
         return null;
     }
+    private static boolean validSurface(View v,View root){
+        Rect r=new Rect();
+        return v.getGlobalVisibleRect(r)&&r.height()>48*v.getResources().getDisplayMetrics().density
+            &&v.getHeight()<root.getHeight()*0.94f&&v.getWidth()>root.getWidth()*0.35f;
+    }
+    private static View boundedChild(ViewGroup group,View root,int depth){
+        if(depth>5)return null;
+        View best=null;
+        for(int i=0;i<group.getChildCount();i++){
+            View child=group.getChildAt(i);
+            if(!(child instanceof ViewGroup)||!child.isShown())continue;
+            if(validSurface(child,root)&&child.getWidth()>root.getWidth()*0.75f
+                    &&child.getHeight()>root.getHeight()*0.18f
+                    &&(child.getBackground()!=null||child.getClass().getName().contains("Litho")))
+                {if(best==null||child.getHeight()>best.getHeight())best=child;}
+            else{
+                View below=boundedChild((ViewGroup)child,root,depth+1);
+                if(below!=null&&(best==null||below.getHeight()>best.getHeight()))best=below;
+            }
+        }
+        return best;
+    }
+    private static View innerSurface(View outer){
+        if(!(outer instanceof ViewGroup))return outer;
+        Rect bounds=new Rect();if(!outer.getGlobalVisibleRect(bounds))return outer;
+        View current=outer, surface=outer;
+        // A rounded wrapper can contain another opaque full-size sheet. Select a
+        // dominant child only when it occupies almost the entire panel, not a row.
+        for(int depth=0;depth<6&&current instanceof ViewGroup;depth++){
+            ViewGroup g=(ViewGroup)current;View best=null;
+            for(int i=0;i<g.getChildCount();i++){
+                View child=g.getChildAt(i);Rect r=new Rect();
+                if(!(child instanceof ViewGroup)||!child.isShown()||!child.getGlobalVisibleRect(r))continue;
+                if(r.width()<bounds.width()*0.86f||r.height()<bounds.height()*0.72f
+                    ||Math.abs(r.bottom-bounds.bottom)>bounds.height()*0.08f)continue;
+                if(best==null||child.getHeight()>best.getHeight())best=child;
+            }
+            if(best==null)break;
+            current=best;
+            if(best.getBackground()!=null||best.getClass().getName().contains("Litho"))surface=best;
+        }
+        // If the branch is only a recycler/list (with header siblings), retain
+        // the wrapper so all native foreground and background are composited together.
+        String type=surface.getClass().getName();
+        if(type.contains("RecyclerView")||type.contains("ListView")||type.contains("ScrollView"))return outer;
+        return surface;
+    }
     private static boolean install(View v,View host){
         if(!enabled()||v==host||!v.isAttachedToWindow()||!v.isHardwareAccelerated()||v.getWidth()<80||v.getHeight()<48)return false;
-        if(v.getBackground() instanceof PanelGlass)return true;
+        if(installed.containsKey(v))return true;
         Backdrop capture=backdrops.get(host);Frame frame=capture==null?null:capture.clean;
-        if(frame==null||frame.w!=host.getWidth()||frame.h!=host.getHeight())return false;
-        if(v.getWidth()<=0||v.getHeight()>host.getHeight()*0.94f)return false;
+        if(frame==null||frame.w!=host.getWidth()||frame.h!=host.getHeight()||v.getHeight()>host.getHeight()*0.94f)return false;
         try{
-            int l=v.getPaddingLeft(),t=v.getPaddingTop(),r=v.getPaddingRight(),b=v.getPaddingBottom();
             for(ViewParent p=v.getParent();p instanceof View;p=p.getParent())
-                if(((View)p).getBackground() instanceof PanelGlass)return true;
+                if(installed.containsKey((View)p))return true;
             PanelGlass panel=new PanelGlass(v,frame);
-            v.setBackground(panel);v.setPadding(l,t,r,b);
-            panel.bind(v);Log.i("KrakenGlass","Menu glass "+v.getWidth()+"x"+v.getHeight()+" uses frozen window frame");return true;
+            installed.put(v,panel);panel.bind(v);
+            Log.i("KrakenGlass","Compositing native menu "+v.getClass().getName()+" "+v.getWidth()+"x"+v.getHeight());
+            return true;
         }catch(RuntimeException|LinkageError e){Log.w("KrakenGlass","Panel shader unavailable",e);return false;}
     }
     private PanelGlass(View v,Frame frame){
-        target=new WeakReference<>(v);this.frame=frame;original=v.getBackground();
-        paint.setFilterBitmap(true);
+        target=new WeakReference<>(v);this.frame=frame;
         density=v.getResources().getDisplayMetrics().density;
         dark=(v.getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+        backdrop=new BitmapShader(frame.bitmap,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
+        shader.setInputShader("backdrop",backdrop);
     }
     private void restore(View v){
-        unbind(v);
-        if(v!=null&&v.getBackground()==this)v.post(()->{
-            if(v.getBackground()!=this)return;
-            int l=v.getPaddingLeft(),t=v.getPaddingTop(),r=v.getPaddingRight(),b=v.getPaddingBottom();
-            v.setBackground(original);v.setPadding(l,t,r,b);
-        });
-    }
-    private void fallback(Canvas canvas){
-        if(original!=null){original.setBounds(getBounds());original.draw(canvas);}
-        else{paint.setColor(dark?0xff262629:0xfff5f5f7);canvas.drawRoundRect(new RectF(getBounds()),20*density,20*density,paint);}
+        if(observer!=null&&observer.isAlive())observer.removeOnPreDrawListener(this);
+        observer=null;
+        if(v!=null){
+            v.removeOnAttachStateChangeListener(this);
+            if(installed.get(v)==this){installed.remove(v);v.setRenderEffect(null);}
+        }
     }
     private void bind(View v){
         observer=v.getViewTreeObserver();observer.addOnPreDrawListener(this);
-        v.addOnAttachStateChangeListener(this);v.postInvalidateOnAnimation();
-    }
-    private void unbind(View v){
-        if(observer!=null&&observer.isAlive())observer.removeOnPreDrawListener(this);
-        observer=null;if(v!=null)v.removeOnAttachStateChangeListener(this);
+        v.addOnAttachStateChangeListener(this);onPreDraw();v.invalidate();
     }
     @Override public void onViewAttachedToWindow(View v){}
     @Override public void onViewDetachedFromWindow(View v){restore(v);}
     @Override public boolean onPreDraw(){
         View v=target.get();
-        if(v==null||!enabled()||failed){restore(v);return true;}
-        if(v.getBackground()!=this){unbind(v);return true;}
-        if(!v.isShown()||!v.isAttachedToWindow()){restore(v);return true;}
+        if(v==null||!enabled()||!v.isShown()||!v.isAttachedToWindow()){restore(v);return true;}
         try{
             int w=v.getWidth(),h=v.getHeight();if(w<=0||h<=0)return true;
-            v.getLocationOnScreen(a);int x=a[0],y=a[1];
-            if(x!=lastX||y!=lastY||w!=lastW||h!=lastH){stable=0;lastX=x;lastY=y;lastW=w;lastH=h;}
-            else stable++;
-            // Keep a valid previous image through the native slide-in animation. Never
-            // traverse another view tree from Drawable.draw or change a window background.
-            if(stable<2&&ready&&w==width&&h==height){v.postInvalidateDelayed(48);return true;}
-            if(!ready||w!=width||h!=height||x!=b[0]||y!=b[1]){
-                b[0]=x;b[1]=y;
-                width=w;height=h;pad=Math.round(48*density);
-                int rw=w+2*pad,rh=h+2*pad;
-                scene.setPosition(0,0,rw,rh);node.setPosition(0,0,rw,rh);
-                Canvas rec=scene.beginRecording(rw,rh);
-                try{
-                    rec.drawColor(dark?0xff242428:0xffededf0);
-                    float left=frame.x-x+pad,top=frame.y-y+pad;
-                    rec.drawBitmap(frame.bitmap,null,new RectF(left,top,left+frame.w,top+frame.h),paint);
-                }finally{scene.endRecording();}
-                Canvas out=node.beginRecording(rw,rh);
-                try{out.drawRenderNode(scene);}finally{node.endRecording();}
-                shader.setFloatUniform("size",w,h);shader.setFloatUniform("density",density);
-                shader.setFloatUniform("radius",Math.min(24*density,h*0.5f));
-                shader.setFloatUniform("dark",dark?1:0);shader.setFloatUniform("pad",pad);
-                shader.setFloatUniform("strengthScale",KrakenSettings.menuStrength()/100f);
-                shader.setFloatUniform("chromatic",KrakenSettings.chromatic()?1:0);
-                shader.setFloatUniform("frost",0);
-                RenderEffect effect=RenderEffect.createRuntimeShaderEffect(shader,"scene");
-                float blur=KrakenSettings.menuBlur()*density;
-                if(blur>0)effect=RenderEffect.createChainEffect(effect,RenderEffect.createBlurEffect(blur,blur,Shader.TileMode.CLAMP));
-                node.setRenderEffect(effect);ready=true;v.invalidate();
-            }
-
-        }catch(RuntimeException|LinkageError e){failed=true;restore(v);Log.w("KrakenGlass","Panel preparation failed",e);}
+            v.getLocationOnScreen(xy);int x=xy[0],y=xy[1];
+            if(x==lastX&&y==lastY&&w==lastW&&h==lastH)return true;
+            lastX=x;lastY=y;lastW=w;lastH=h;
+            matrix.setScale(frame.w/(float)frame.bitmap.getWidth(),frame.h/(float)frame.bitmap.getHeight());
+            matrix.postTranslate(frame.x-x,frame.y-y);
+            backdrop.setLocalMatrix(matrix);
+            shader.setInputShader("backdrop",backdrop);
+            shader.setFloatUniform("size",w,h);shader.setFloatUniform("density",density);
+            shader.setFloatUniform("radius",Math.min(24*density,h*0.5f));
+            shader.setFloatUniform("dark",dark?1:0);
+            shader.setFloatUniform("strengthScale",KrakenSettings.menuStrength()/100f);
+            shader.setFloatUniform("chromatic",KrakenSettings.chromatic()?1:0);
+            shader.setFloatUniform("blur",KrakenSettings.menuBlur()*density);
+            // Composite in a single native RenderNode. No background replacements,
+            // extra rounded wrapper, duplicated text, or recursive video drawing.
+            v.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader,"scene"));
+        }catch(RuntimeException|LinkageError e){restore(v);Log.w("KrakenGlass","Native menu compositor failed",e);}
         return true;
     }
-    @Override public void draw(Canvas canvas){
-        if(!ready||failed||!canvas.isHardwareAccelerated()){fallback(canvas);return;}
-        int count=canvas.save();try{
-            canvas.translate(getBounds().left-pad,getBounds().top-pad);canvas.drawRenderNode(node);
-        }catch(RuntimeException|LinkageError e){failed=true;}
-        finally{canvas.restoreToCount(count);}
-        if(failed)fallback(canvas);
-    }
-    @Override public void setAlpha(int a){}
-    @Override public void setColorFilter(ColorFilter f){}
-    @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
 }

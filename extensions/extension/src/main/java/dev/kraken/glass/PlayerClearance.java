@@ -12,10 +12,13 @@ import java.lang.reflect.Method;
 /** Native player layout coordination. Never translate an individual video or controls view. */
 final class PlayerClearance {
     private static WeakReference<View> shortsRoot=new WeakReference<>(null);
-    private final java.util.WeakHashMap<View,float[]> movedControls=new java.util.WeakHashMap<>();
-    private WeakReference<View> adjustedOverlay=new WeakReference<>(null);
-    private int overlayBase,overlayApplied;
-    private static final String[] SHORT_CONTROLS={"reel_progress_bar"};
+    private WeakReference<View> paddedShorts=new WeakReference<>(null);
+    private int basePadding,appliedPadding;
+    private final java.util.WeakHashMap<ViewGroup,boolean[]> footerClips=new java.util.WeakHashMap<>();
+    private long lastShortsUpdate;
+    private WeakReference<View> shiftedProgress=new WeakReference<>(null);
+    private float progressBase,progressApplied;
+    private static final String[] FOOTER_GROUPS={"reel_player_delegated_overlay","reel_player_footer_container","reel_bottom_action_bar_container","reel_right_footer_offline"};
     private static Field miniHeight,miniEnabled,miniNav,miniContainer;
     private static Method miniSetHeight;
     private static boolean searchedMini;
@@ -39,72 +42,65 @@ final class PlayerClearance {
     }
     private void applyShorts(float ceiling,float density){
         View fragment=shortsRoot.get();if(fragment==null)return;
-        // The original 21.35.448 layout has a full MATCH_PARENT FrameLayout
-        // reel_player_overlay_container containing delegated controls, footer and
-        // progress; the video itself is outside this overlay. Re-measure that
-        // container instead of translating isolated nested controls into a clip.
-        int overlayId=fragment.getResources().getIdentifier("reel_player_overlay_container","id",fragment.getContext().getPackageName());
-        View overlay=overlayId==0?null:findLargest(fragment,overlayId);
-        if(overlay!=null&&overlay.getLayoutParams() instanceof android.widget.FrameLayout.LayoutParams
-            &&overlay.getLayoutParams().height==ViewGroup.LayoutParams.MATCH_PARENT
-            &&overlay.getHeight()>fragment.getHeight()/3){
-            android.widget.FrameLayout.LayoutParams lp=(android.widget.FrameLayout.LayoutParams)overlay.getLayoutParams();
-            if(adjustedOverlay.get()!=overlay){
-                restoreOverlay();adjustedOverlay=new WeakReference<>(overlay);
-                overlayBase=overlayApplied=lp.bottomMargin;
-                Log.i("KrakenGlass","Shorts controls overlay "+overlay.getWidth()+"x"+overlay.getHeight());
-            }
-            if(lp.bottomMargin!=overlayApplied){overlayBase=overlayApplied=lp.bottomMargin;}
-            if(overlay.isLayoutRequested())return;
-            overlay.getLocationInWindow(xy);
-            int baselineBottom=xy[1]+overlay.getHeight()+overlayApplied-overlayBase;
-            float safe=ceiling;
-            for(ViewParent p=overlay.getParent();p instanceof ViewGroup;p=p.getParent()){
-                ViewGroup parent=(ViewGroup)p;
-                if(parent.getClipChildren()||parent.getClipToPadding()){
-                    parent.getLocationInWindow(xy);
-                    safe=Math.min(safe,xy[1]+parent.getHeight()-(parent.getClipToPadding()?parent.getPaddingBottom():0));
-                }
-                if(parent==fragment)break;
-            }
-            // Reserve a small footer inset even if native video room already fits the bar.
-            // The title/audio elements extend past the nominal delegated footer boundary.
-            int correction=Math.max(Math.round(14*density),Math.round(baselineBottom-safe+8*density));
-            correction=Math.min(Math.round(76*density),correction);
-            int next=overlayBase+correction;
-            if(Math.abs(lp.bottomMargin-next)>2){
-                lp.bottomMargin=next;overlayApplied=next;
-                overlay.setLayoutParams(lp);
-                return; // wait for native layout before evaluating the progress presenter
-            }
-        }else restoreOverlay();
-        java.util.ArrayList<View> targets=new java.util.ArrayList<>();
-        for(String name:SHORT_CONTROLS){
+        long now=android.os.SystemClock.uptimeMillis();
+        if(paddedShorts.get()==fragment&&now-lastShortsUpdate<100)return;
+        lastShortsUpdate=now;
+        if(paddedShorts.get()!=fragment){
+            restoreShorts();paddedShorts=new WeakReference<>(fragment);
+            basePadding=appliedPadding=fragment.getPaddingBottom();
+        }
+        int current=fragment.getPaddingBottom();
+        if(current!=appliedPadding)basePadding=current;
+        // Same unit as Morphe's native Shorts inset: the fragment's measured
+        // viewport. Reflow the native player, progress and content together.
+        fragment.getLocationInWindow(xy);
+        float bottom=xy[1]+fragment.getHeight();
+        int desired=Math.max(basePadding,Math.round(bottom-ceiling+16*density));
+        // Keep an extra small safe zone for the bottom audio control/title even
+        // when native room was already reserved. Never stack with previous padding.
+        desired=Math.max(desired,basePadding+Math.round(12*density));
+        desired=Math.min(desired,Math.max(basePadding,Math.round(fragment.getHeight()*0.22f)));
+        if(Math.abs(desired-current)>2){
+            fragment.setPadding(fragment.getPaddingLeft(),fragment.getPaddingTop(),fragment.getPaddingRight(),desired);
+            appliedPadding=desired;
+            Log.i("KrakenGlass","Shorts viewport bottom="+bottom+" glass="+ceiling+" native="+basePadding+" inset="+desired);
+        }else appliedPadding=current;
+        // Litho footer groups may extend past their own measured rectangle, while
+        // the fragment still clips at the new safe viewport. Do not change the
+        // clip on the video, entire screen or any non-Shorts container.
+        java.util.HashSet<ViewGroup> active=new java.util.HashSet<>();
+        for(String name:FOOTER_GROUPS){
             int id=fragment.getResources().getIdentifier(name,"id",fragment.getContext().getPackageName());
-            View v=id==0?null:findLargest(overlay!=null?overlay:fragment,id);
-            if(v==null||!v.isShown()||v.getHeight()==0||v.getHeight()>fragment.getHeight()*0.6f)continue;
-            boolean nested=false;for(View parent:targets)if(contains(parent,v)){nested=true;break;}
-            if(!nested)targets.add(v);
-        }
-        for(View old:new java.util.ArrayList<>(movedControls.keySet()))if(!targets.contains(old))restoreControl(old);
-        for(View v:targets){
-            float current=v.getTranslationY();float[] state=movedControls.get(v);
-            if(state==null){state=new float[]{current,current};movedControls.put(v,state);}
-            if(Math.abs(current-state[1])>0.75f)state[0]=current;
-            v.getLocationInWindow(xy);float baseBottom=xy[1]+v.getHeight()-current+state[0];
-            float safe=ceiling;
-            // A parent can crop the footer even when the video surface extends farther.
-            for(ViewParent p=v.getParent();p instanceof ViewGroup;p=p.getParent()){
-                ViewGroup parent=(ViewGroup)p;if(parent.getClipChildren()||parent.getClipToPadding()){
-                    parent.getLocationInWindow(xy);safe=Math.min(safe,xy[1]+parent.getHeight()-(parent.getClipToPadding()?parent.getPaddingBottom():0)-2*density);
-                }
-                if(parent==fragment)break;
+            View v=id==0?null:findLargest(fragment,id);
+            if(!(v instanceof ViewGroup))continue;
+            ViewGroup group=(ViewGroup)v;active.add(group);
+            if(!footerClips.containsKey(group)){
+                footerClips.put(group,new boolean[]{group.getClipChildren(),group.getClipToPadding()});
+                group.setClipChildren(false);group.setClipToPadding(false);
+                Log.i("KrakenGlass","Shorts footer clip "+name+" "+group.getWidth()+"x"+group.getHeight());
             }
-            float correction=Math.min(100*density,Math.max(0,baseBottom-safe));
-            float next=state[0]-correction;
-            if(Math.abs(current-next)>0.75f)v.setTranslationY(next);
-            state[1]=next;
         }
+        for(ViewGroup group:new java.util.ArrayList<>(footerClips.keySet()))
+            if(!active.contains(group))restoreFooter(group);
+        // Some native variants position the progress presenter absolutely rather
+        // than against the remeasured viewport. Correct only the small presenter,
+        // and only after the root has settled.
+        if(fragment.isLayoutRequested())return;
+        int progressId=fragment.getResources().getIdentifier("reel_progress_bar","id",fragment.getContext().getPackageName());
+        View progress=progressId==0?null:findLargest(fragment,progressId);
+        if(progress==null||progress.getHeight()<=0||progress.getHeight()>fragment.getHeight()*0.25f){restoreProgress();return;}
+        if(shiftedProgress.get()!=progress){
+            restoreProgress();shiftedProgress=new WeakReference<>(progress);
+            progressBase=progressApplied=progress.getTranslationY();
+        }
+        float translation=progress.getTranslationY();
+        if(Math.abs(translation-progressApplied)>0.75f)progressBase=translation;
+        progress.getLocationInWindow(xy);
+        float bottomAtRest=xy[1]+progress.getHeight()-translation+progressBase;
+        float next=progressBase-Math.min(80*density,Math.max(0,bottomAtRest-ceiling+2*density));
+        if(Math.abs(next-translation)>0.75f)progress.setTranslationY(next);
+        progressApplied=next;
+
     }
     private static View findLargest(View root,int id){
         if(root==null||!root.isShown()||root.getAlpha()==0)return null;
@@ -121,19 +117,23 @@ final class PlayerClearance {
         android.graphics.Rect r=new android.graphics.Rect();
         return v.getGlobalVisibleRect(r)?(long)r.width()*r.height():0;
     }
-    private void restoreOverlay(){
-        View v=adjustedOverlay.get();
-        if(v!=null&&v.getLayoutParams() instanceof android.widget.FrameLayout.LayoutParams){
-            android.widget.FrameLayout.LayoutParams lp=(android.widget.FrameLayout.LayoutParams)v.getLayoutParams();
-            if(lp.bottomMargin==overlayApplied&&overlayBase!=overlayApplied){lp.bottomMargin=overlayBase;v.setLayoutParams(lp);}
-        }
-        adjustedOverlay=new WeakReference<>(null);
+    private void restoreFooter(ViewGroup group){
+        boolean[] state=footerClips.remove(group);
+        if(group!=null&&state!=null){group.setClipChildren(state[0]);group.setClipToPadding(state[1]);}
     }
-    private void restoreControl(View v){
-        float[] state=movedControls.remove(v);
-        if(v!=null&&state!=null&&Math.abs(v.getTranslationY()-state[1])<0.75f)v.setTranslationY(state[0]);
+    private void restoreProgress(){
+        View progress=shiftedProgress.get();
+        if(progress!=null&&Math.abs(progress.getTranslationY()-progressApplied)<0.75f)progress.setTranslationY(progressBase);
+        shiftedProgress=new WeakReference<>(null);
     }
-    private void restoreShorts(){restoreOverlay();for(View v:new java.util.ArrayList<>(movedControls.keySet()))restoreControl(v);}
+    private void restoreShorts(){
+        restoreProgress();
+        View fragment=paddedShorts.get();
+        if(fragment!=null&&fragment.getPaddingBottom()==appliedPadding&&basePadding!=appliedPadding)
+            fragment.setPadding(fragment.getPaddingLeft(),fragment.getPaddingTop(),fragment.getPaddingRight(),basePadding);
+        paddedShorts=new WeakReference<>(null);
+        for(ViewGroup group:new java.util.ArrayList<>(footerClips.keySet()))restoreFooter(group);
+    }
     private void roundMini(View root,float density) throws ReflectiveOperationException{
         if(miniContainer==null)return;
         Object ref=miniContainer.get(null);
