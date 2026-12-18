@@ -12,61 +12,42 @@ import java.lang.reflect.Method;
 /** Native player layout coordination. Never translate an individual video or controls view. */
 final class PlayerClearance {
     private static WeakReference<View> shortsRoot=new WeakReference<>(null);
-    private static WeakReference<Object> shortsController=new WeakReference<>(null);
-    private static Method shortsLayout;
-    private static int shortsRoom;
-    private static boolean shortsPending;
-    private static Field miniHeight,miniEnabled,miniNav;
+    private static Field miniHeight,miniEnabled,miniNav,miniContainer;
     private static Method miniSetHeight;
     private static boolean searchedMini;
     private final int[] xy=new int[2];
     private int baseMini=-1,appliedMini=-1;
-    static void registerShorts(View view){
-        if(view!=null&&shortsRoot.get()!=view){shortsRoot=new WeakReference<>(view);shortsController=new WeakReference<>(null);shortsRoom=0;}
-    }
-    static void registerShortsController(Object controller){
-        if(controller!=null)shortsController=new WeakReference<>(controller);
-    }
-    static int shortsBottomRoom(int nativeRoom){
-        return KrakenSettings.enabled()?Math.max(nativeRoom,shortsRoom):nativeRoom;
+    private WeakReference<View> clippedMini=new WeakReference<>(null);
+    private android.view.ViewOutlineProvider originalOutline;
+    private boolean originalClip;
+    static void registerShorts(View view){if(view!=null)shortsRoot=new WeakReference<>(view);}
+    static void registerShortsController(Object controller){}
+    static int shortsBottomRoom(int nativeRoom){return nativeRoom;}
+    static boolean isShorts(View root,View bar){
+        View v=shortsRoot.get();android.graphics.Rect r=new android.graphics.Rect();
+        return v!=null&&v.getRootView()==root&&v.isShown()&&v.isAttachedToWindow()
+            &&v.getGlobalVisibleRect(r)&&r.height()>root.getHeight()/3&&!contains(v,bar);
     }
     void apply(View root,View bar,RectF glass,float density,float liftedTop){
         if(root==null)return;
-        // Reserve resting room, not a different layout for every frame of a spring animation.
-        applyShorts(root,bar,glass.top-3*density);
         applyMini(root,glass.top-8*density,density);
     }
-    private void applyShorts(View root,View bar,float ceiling){
-        View v=shortsRoot.get();
-        if(v==null||v.getRootView()!=root||!v.isShown()||!v.isAttachedToWindow()||contains(v,bar)){
-            setShortsRoom(0);return;
-        }
-        ViewParent parent=v.getParent();
-        if(!(parent instanceof ViewGroup)||v.getHeight()<root.getHeight()/3){setShortsRoom(0);return;}
-        ViewGroup host=(ViewGroup)parent;
-        host.getLocationInWindow(xy);
-        int target=Math.max(0,(int)Math.ceil(xy[1]+host.getHeight()-host.getPaddingBottom()-ceiling));
-        // Native Lmef updates the fragment's bottom margin; its children are measured together.
-        if(target>root.getHeight()/3){setShortsRoom(0);return;}
-        setShortsRoom(target);
+    private void roundMini(View root,float density) throws ReflectiveOperationException{
+        if(miniContainer==null)return;
+        Object ref=miniContainer.get(null);
+        View v=ref instanceof WeakReference&&((WeakReference<?>)ref).get() instanceof View?(View)((WeakReference<?>)ref).get():null;
+        if(v==null||!v.isShown()||v.getRootView()!=root||v.getWidth()<root.getWidth()/2){restoreClip();return;}
+        if(clippedMini.get()==v)return;
+        restoreClip();clippedMini=new WeakReference<>(v);originalOutline=v.getOutlineProvider();originalClip=v.getClipToOutline();
+        v.setOutlineProvider(new android.view.ViewOutlineProvider(){
+            @Override public void getOutline(View view,android.graphics.Outline outline){
+                if(view.getWidth()>0&&view.getHeight()>0)outline.setRoundRect(0,0,view.getWidth(),view.getHeight(),12*density);
+            }
+        });v.setClipToOutline(true);v.invalidateOutline();
     }
-    private static void setShortsRoom(int room){
-        if(shortsRoom==room)return;
-        shortsRoom=room;
-        View v=shortsRoot.get();
-        if(v==null||shortsPending)return;
-        shortsPending=true;
-        v.post(()->{
-            shortsPending=false;
-            Object c=shortsController.get();
-            if(c==null)return;
-            try{
-                if(shortsLayout==null||shortsLayout.getDeclaringClass()!=c.getClass()){
-                    shortsLayout=c.getClass().getDeclaredMethod("b");shortsLayout.setAccessible(true);
-                }
-                shortsLayout.invoke(c);
-            }catch(ReflectiveOperationException|RuntimeException e){Log.w("KrakenGlass","Native Shorts layout unavailable",e);}
-        });
+    private void restoreClip(){
+        View v=clippedMini.get();if(v!=null){v.setOutlineProvider(originalOutline);v.setClipToOutline(originalClip);v.invalidateOutline();}
+        clippedMini=new WeakReference<>(null);originalOutline=null;
     }
     private static void findMiniApi(){
         if(searchedMini)return;
@@ -76,6 +57,7 @@ final class PlayerClearance {
             miniHeight=cls.getDeclaredField("bottomUiHeight");miniHeight.setAccessible(true);
             miniEnabled=cls.getDeclaredField("ENABLED");miniEnabled.setAccessible(true);
             miniNav=cls.getDeclaredField("navigationBarRef");miniNav.setAccessible(true);
+            try{miniContainer=cls.getDeclaredField("barContainerRef");miniContainer.setAccessible(true);}catch(ReflectiveOperationException ignored){}
             miniSetHeight=cls.getDeclaredMethod("setBottomUiHeight",int.class);
         }catch(ReflectiveOperationException|LinkageError|RuntimeException ignored){miniSetHeight=null;}
     }
@@ -83,7 +65,8 @@ final class PlayerClearance {
         findMiniApi();
         if(miniSetHeight==null)return;
         try{
-            if(!miniEnabled.getBoolean(null))return;
+            if(!miniEnabled.getBoolean(null)){restoreClip();return;}
+            roundMini(root,density);
             Object ref=miniNav.get(null);
             View nav=ref instanceof WeakReference&&((WeakReference<?>)ref).get() instanceof View?(View)((WeakReference<?>)ref).get():null;
             if(nav==null||nav.getRootView()!=root){
@@ -115,5 +98,5 @@ final class PlayerClearance {
         }
         baseMini=appliedMini=-1;
     }
-    void restore(){setShortsRoom(0);restoreMini();}
+    void restore(){restoreClip();restoreMini();}
 }

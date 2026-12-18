@@ -51,6 +51,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
     static int blurAmount() { return number("blur_amount",4); }
     static boolean blur() { return bool("blur",false); }
     static boolean slide() { return bool("slide",true); }
+    static boolean panels(){return bool("panels",true);}
     static boolean glow() { return bool("glow",true); }
     private static boolean bool(String key,boolean fallback){return prefs==null?fallback:prefs.getBoolean(key,fallback);}
     private static int number(String key,int fallback){return prefs==null?fallback:prefs.getInt(key,fallback);}
@@ -122,6 +123,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         slider(gestures,a,"Bottom clearance"," dp",0,40,"gap",16);
         slider(gestures,a,"Corner roundness","%",30,100,"rounding",100);
         PreferenceCategory optical=category(page,a,"Optical effects");
+        toggle(optical,a,"Glass menus and popups","panels",true);
         toggle(optical,a,"Icon contrast glow","glow",true);
         toggle(optical,a,"Chromatic aberration","chromatic",true);
         slider(optical,a,"Refraction strength","%",0,150,"strength",100);
@@ -222,6 +224,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         },true);
     }
     @Override public void onActivityResumed(Activity a) {
+        if(android.os.Build.VERSION.SDK_INT>=33)PanelGlass.resumed(a);
         a.getWindow().getDecorView().post(() -> { if(!a.isFinishing()&&!a.isDestroyed()) { try { scan(a.getFragmentManager(),0); } catch (RuntimeException e) { android.util.Log.w("KrakenGlass","Settings scan failed",e); } } });
     }
     @Override public void onActivityStarted(Activity a) {}

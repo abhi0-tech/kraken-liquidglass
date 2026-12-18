@@ -37,7 +37,7 @@ private object PivotTouch : Fingerprint(
 @Suppress("unused")
 val liquidGlassPatch = patch(
     name = "Kraken Liquid Glass navigation",
-    description = "Messages V19.5 optics, spring lift and icon refraction. Runtime settings are off by default. Android 13+; disable the existing Glass navigation bar setting.",
+    description = "Glisse-inspired GPU optics, elastic selection and glass menus. Runtime settings are off by default. Android 13+; disable the existing Glass navigation bar setting.",
     default = false
 ) {
     compatibleWith(
@@ -104,29 +104,32 @@ val liquidGlassPatch = patch(
             "invoke-static/range {p1 .. p1}, $BRIDGE->shortsRoot(Landroid/view/View;)V"
         )
 
-        // Lmef owns the real Shorts fragment bottom margin. Adjust the calculated margin
-        // at the two native MarginLayoutParams callbacks, not the fragment padding.
-        val shortsController = mutableClassDefBy("Lmef;")
-        shortsController.methods.filter { m ->
-            (m.name == "b" && m.parameterTypes.isEmpty() ||
-                m.name == "e" && m.parameterTypes.map { it.toString() } == listOf("I","Z")) &&
-                m.returnType == "V" && m.implementation != null
-        }.forEach { method ->
-            val sites = method.instructions.mapIndexedNotNull { index, insn ->
-                val ref = (insn as? com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction)?.reference
-                    as? com.android.tools.smali.dexlib2.iface.reference.MethodReference
-                if (insn is FiveRegisterInstruction && ref?.definingClass == "Lafbb;" &&
-                    ref.name == "<init>" && ref.parameterTypes.map { it.toString() } == listOf("I","I","[B"))
-                    index to insn.registerD else null
+        // Call sites verified against the supplied clean 21.35.448 APK.
+        // Hook only void show calls; preserve registers, native listeners and return behavior.
+        val popupOwners = listOf(
+            "Labuu;", "Laddw;", "Ladgf;", "Ladoe;", "Ladrn;", "Lafts;", "Laggx;", "Laggy;", "Lajuc;", "Lakrz;", "Lakzr;", "Laluk;", "Lapcb;", "Laqzn;", "Lasik;", "Lasoz;", "Latla;", "Latld;", "Latuo;", "Latuy;", "Lavvr;", "Laywl;", "Lbo;", "Lbq;", "Lbqke;", "Lioh;", "Lion;", "Lisf;", "Ljte;", "Lkay;", "Lnh;", "Loty;", "Lqfa;", "Lqjw;", "Lrdn;", "Lxrg;"
+        )
+        popupOwners.forEach { type ->
+            val owner = runCatching { mutableClassDefBy(type) }.getOrNull()
+            owner?.methods?.filter { it.implementation != null }?.forEach { method ->
+                val sites = method.instructions.mapIndexedNotNull { index, insn ->
+                    val ref = (insn as? com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction)?.reference
+                        as? com.android.tools.smali.dexlib2.iface.reference.MethodReference
+                    if (ref == null || ref.returnType != "V" ||
+                        !(ref.definingClass == "Landroid/app/Dialog;" && ref.name == "show" ||
+                          ref.definingClass == "Landroid/widget/PopupWindow;" && ref.name in listOf("showAtLocation", "showAsDropDown")))
+                        null
+                    else when (insn) {
+                        is FiveRegisterInstruction -> index to insn.registerC
+                        is com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction -> index to insn.startRegister
+                        else -> null
+                    }
+                }
+                sites.asReversed().forEach { (index, register) ->
+                    method.addInstruction(index + 1,
+                        "invoke-static/range {v$register .. v$register}, $BRIDGE->popupShown(Ljava/lang/Object;)V")
+                }
             }
-            sites.asReversed().forEach { (index, register) ->
-                method.addInstructionsAtControlFlowLabel(index, """
-                    invoke-static {v$register}, $BRIDGE->shortsBottomRoom(I)I
-                    move-result v$register
-                """)
-            }
-            method.addInstructionsAtControlFlowLabel(0,
-                "invoke-static/range {p0 .. p0}, $BRIDGE->shortsController(Ljava/lang/Object;)V")
         }
 
         // Native bottom UI height publisher verified in the supplied original APK.

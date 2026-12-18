@@ -1,4 +1,4 @@
-# Kraken Liquid Glass — v0.3.4 source
+# Kraken Liquid Glass — v0.4.0 source
 
 Standalone design patch for use alongside the official patch source in Morphe Manager.
 Not affiliated with the Morphe project.
@@ -63,3 +63,9 @@ GitHub Actions compiles the MPP and uploads a test artifact. v0.1.0 compiled but
 
 The Gradle build scaffold derives from the GPLv3 Morphe patches template. The included LICENSE and NOTICE apply; original Kraken rendering code is authored for this project.
 
+
+### 0.4.0 preview
+- Native AGSL optical model adapted from [Glisse](https://github.com/0kzh/glisse) (MIT); see `design/GLISSE-LICENSE.txt`.
+- Bounded elastic selection, explicit tap/release pulse, stock Shorts layout reservation, dark Shorts glass, and native miniplayer outline.
+- Experimental **Glass menus and popups** option: Android Dialog/PopupWindow and recognized YouTube in-app bottom sheets use a sampled glass backdrop. Android system chooser and separate apps are outside this patch; protected/SurfaceView video pixels may not be available to the renderer.
+- Video/menu compatibility and visual performance require device testing.

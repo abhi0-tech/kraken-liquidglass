@@ -55,7 +55,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     private boolean active,failed,pressed,logged;
     private float dragWindowX=Float.NaN,baseScaleX,baseScaleY,baseY,baseAlpha,appliedY,scale=1;
     private int lastDragTab=-1;
-    private boolean dragging;
+    private boolean dragging, shorts;
+    private long selectionPulse;
     private static final float NATIVE_ALPHA=0.001f;
 
     static void attach(View bar) {
@@ -79,7 +80,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         if(!active)return;
         for(View v=tab;v!=null;){
             GlassController c=get(v);
-            if(c!=null){c.selected=new WeakReference<>(tab);if(!c.pressed)c.dragWindowX=Float.NaN;if(c.glass!=null)c.glass.foregroundDirty=true;c.bar.postInvalidateOnAnimation();return;}
+            if(c!=null){c.selected=new WeakReference<>(tab);if(!c.pressed&&SystemClock.uptimeMillis()-c.selectionPulse>500)c.dragWindowX=Float.NaN;if(c.glass!=null)c.glass.foregroundDirty=true;c.bar.postInvalidateOnAnimation();return;}
             ViewParent p=v.getParent();v=p instanceof View?(View)p:null;
         }
     }
@@ -121,6 +122,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         if(group==null||index<0||index>=group.getChildCount())return;
         View target=group.getChildAt(index);
         if(!target.isEnabled()||!target.isShown())return;
+        rect(target,tmp);dragWindowX=tmp.centerX();selectionPulse=SystemClock.uptimeMillis();
+        bar.postDelayed(()->{if(!pressed){dragWindowX=Float.NaN;bar.postInvalidateOnAnimation();}},500);
         // Latte.u(View,int,boolean) installs a real navigation OnClickListener on
         // each direct tab. Invoke it directly, bypassing PivotBar's raw-coordinate gesture detector.
         bar.post(()->{
@@ -180,9 +183,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             case MotionEvent.ACTION_UP:
                 if(!shieldMultiTouch){
                     if(dragging&&y>=bounds.top-48*density&&y<=bounds.bottom+48*density){
-                        dragWindowX=x;chooseTab(nearestTab(x));
-                        bar.postDelayed(()->{if(!pressed){dragWindowX=Float.NaN;bar.postInvalidateOnAnimation();}},160);
-                    }else if(!shieldMoved&&hitGlass(x,y)){chooseTab(shieldDownTab);dragWindowX=Float.NaN;}
+                        chooseTab(nearestTab(x));
+                    }else if(!shieldMoved&&hitGlass(x,y)){chooseTab(shieldDownTab);}
                     else dragWindowX=Float.NaN;
                 }else dragWindowX=Float.NaN;
                 shieldOwned=false;pressed=false;dragging=false;lastDragTab=-1;break;
@@ -215,7 +217,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         observer=null;restore();
     }
     private boolean saving(){return power!=null&&power.isPowerSaveMode();}
-    private boolean dark(){return (bar.getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;}
+    private boolean dark(){return shorts||(bar.getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;}
     private ViewGroup tabs(){
         if(!(bar instanceof ViewGroup))return null;
         ViewGroup g=(ViewGroup)bar;
@@ -273,6 +275,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     }
     private void restore(){
         clearance.restore();
+        if(shorts){shorts=false;GlassBridge.setShortsActive(false);}
         removeShield();
         if(glass!=null){
             if(root!=null)root.getOverlay().remove(glass);
@@ -304,28 +307,30 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         int inset=0;
         WindowInsets wi=root.getRootWindowInsets();
         if(wi!=null)inset=wi.getInsets(WindowInsets.Type.navigationBars()).bottom;
-        float opticalPadding=BAR_PADDING_DP*density*scale;
+        float opticalPadding=(shorts?2:BAR_PADDING_DP)*density*scale;
         float edge=rootXY[1]+root.getHeight()-inset;
         float desiredBottom=edge-KrakenSettings.gap()*density;
         // Native hit targets and displayed tabs move together. Never move the native bar down
         // beyond its own layout/animation baseline.
-        float target=Math.min(baseY,current+desiredBottom-tabUnion.bottom-opticalPadding);
+        float target=shorts?baseY:Math.min(baseY,current+desiredBottom-tabUnion.bottom-opticalPadding);
         bar.setTranslationY(target);appliedY=bar.getTranslationY();
         if(!measureTabs())return false;
         // Use the actual native tab bounds, not the scroll view's inner padding or scroll origin.
         // Add vertical breathing room beyond the icons/labels and let the lens overhang safely.
-        bounds.set(tabUnion.left+2*density*scale,tabUnion.top-opticalPadding,
-                   tabUnion.right-2*density*scale,tabUnion.bottom+opticalPadding);
+        bounds.set(tabUnion.left,tabUnion.top-opticalPadding,
+                   tabUnion.right,tabUnion.bottom+opticalPadding);
         return bounds.width()>bounds.height()*2&&bounds.height()>8;
     }
     @Override public boolean onPreDraw(){
         if(failed)return true;
         try{
+            PanelGlass.inspect(bar.getRootView());
             if(!eligible()){restore();return true;}
             View next=bar.getRootView();
             if(next==null){restore();return true;}
             if(root!=null&&root!=next)restore();
             root=next;
+            shorts=PlayerClearance.isShorts(root,bar);GlassBridge.setShortsActive(shorts);
             if(!position()){restore();return true;}
             if(glass==null){glass=new GlassOverlay(this);root.getOverlay().add(glass);}
             ensureShield();
@@ -400,10 +405,12 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 setBounds(ox-c.rootXY[0],oy-c.rootXY[1],ox-c.rootXY[0]+w,oy-c.rootXY[1]+h);
             }
             capsule.set(c.bounds);capsule.offset(-ox,-oy);
-            float liftTarget=!save&&(c.dragging||c.pressed||(!Float.isNaN(left.value)&&Math.abs(left.velocity)+Math.abs(right.velocity)>20*c.density))?1:0;
-            if(save)lift.snap(0);else lift.step(liftTarget,20,dt,0.82f);
+            float age=(now-c.selectionPulse)/500f;
+            float pulse=!save&&age>=0&&age<1?(float)(Math.sin(Math.PI*age)*Math.exp(-age)):0;
+            float liftTarget=!save&&(c.dragging||c.pressed||pulse>0.03f||(!Float.isNaN(left.value)&&Math.abs(left.velocity)+Math.abs(right.velocity)>20*c.density))?1:0;
+            if(save)lift.snap(0);else lift.step(liftTarget,23,dt,0.58f);
             float l=Math.max(0,Math.min(1,lift.value));
-            boolean moving=lift.moving(liftTarget);
+            boolean moving=lift.moving(liftTarget)||(!save&&c.selectionPulse>0&&age>=0&&age<1);
             View selected=c.selectedTab();
             if(selected!=null){
                 c.rect(selected,tab);
@@ -412,11 +419,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 float innerPadding=2*c.density*c.scale;
                 float pillHeight=Math.min(c.bounds.height()-2*innerPadding,tab.height()+6*c.density*c.scale);
                 float pillWidth=Math.min(c.bounds.width()-2*innerPadding,Math.max(slot*1.18f,pillHeight*1.45f));
-                float minX=c.rootXY[0]+2*c.density,maxX=c.rootXY[0]+c.root.getWidth()-2*c.density;
-                // Keep selected glyph and capsule on the same axis. At the outer tabs reduce
-                // the width symmetrically if necessary rather than moving the capsule center.
-                if(Float.isNaN(c.dragWindowX))pillWidth=Math.min(pillWidth,2*Math.min(center-minX,maxX-center));
-                else center=Math.max(minX+pillWidth/2,Math.min(maxX-pillWidth/2,center));
+                float minX=c.bounds.left+innerPadding,maxX=c.bounds.right-innerPadding;
+                center=Math.max(minX+pillWidth/2,Math.min(maxX-pillWidth/2,center));
                 float targetL=center-pillWidth/2,targetR=center+pillWidth/2;
                 if(changed){left.velocity=right.velocity=0;stretch.snap(0);}
                 float delta=Float.isNaN(lastCenter)?0:center-lastCenter;
@@ -426,15 +430,18 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 float omega=c.pressed?27:17;
                 float direction=targetL-(Float.isNaN(left.value)?targetL:left.value);
                 // Leading edge follows faster; trailing edge catches up with a gentle rebound.
-                left.step(targetL,omega*(save?1:direction<0?1.14f:0.90f),dt,save?1:0.82f);
-                right.step(targetR,omega*(save?1:direction>0?1.14f:0.90f),dt,save?1:0.82f);
+                left.step(targetL,omega*(save?1:direction<0?1.14f:0.90f),dt,save?1:0.54f);
+                right.step(targetR,omega*(save?1:direction>0?1.14f:0.90f),dt,save?1:0.54f);
                 float widthBoost=Math.max(0,Math.min(0.18f,stretch.value));
                 float middle=(left.value+right.value)/2;
-                float half=Math.max(pillHeight*0.55f,(right.value-left.value)/2);
-                float expandX=half*2*(0.25f*l+widthBoost),expandY=pillHeight*0.38f*l;
+                float half=Math.max(pillHeight*0.50f,(right.value-left.value)/2);
+                float expandX=half*(0.20f*l+0.45f*pulse+widthBoost);
+                float renderedHalf=Math.min((maxX-minX)/2,half+expandX);
+                middle=Math.max(minX+renderedHalf,Math.min(maxX-renderedHalf,middle));
                 float cy=capsule.centerY();
-                pill.set(Math.max(minX,middle-half-expandX)-ox,cy-pillHeight/2-expandY,
-                         Math.min(maxX,middle+half+expandX)-ox,cy+pillHeight/2+expandY);
+                float renderedHeight=Math.min(capsule.height()-2*innerPadding,pillHeight*(1-0.08f*pulse+0.03f*l));
+                pill.set(middle-renderedHalf-ox,cy-renderedHeight/2,
+                         middle+renderedHalf-ox,cy+renderedHeight/2);
                 moving|=stretch.moving(0);
                 moving|=left.moving(targetL)||right.moving(targetR);
             }else pill.setEmpty();
@@ -449,13 +456,13 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 lastCapture=now;
             }
             long cfg=KrakenSettings.strength()+1000L*KrakenSettings.rounding()+1000000L*KrakenSettings.blurAmount()
-                +(KrakenSettings.chromatic()?100000000L:0)+(KrakenSettings.blur()?200000000L:0)+(KrakenSettings.glow()?400000000L:0)+(save?800000000L:0);
+                +(KrakenSettings.chromatic()?100000000L:0)+(KrakenSettings.blur()?200000000L:0)+(KrakenSettings.glow()?400000000L:0)+(save?800000000L:0)+(c.shorts?1600000000L:0);
             boolean configChanged=cfg!=lastConfig;lastConfig=cfg;
             if(!prepared||moved||moving||settled||configChanged||capture||foregroundDirty){
             shader.setFloatUniform("bounds",capsule.left,capsule.top,capsule.right,capsule.bottom);
             shader.setFloatUniform("pill",pill.left,pill.top,pill.right,pill.bottom);
-            shader.setFloatUniform("dark",c.dark()?1f:0f);shader.setFloatUniform("lift",l);
-            shader.setFloatUniform("pad",0f);shader.setFloatUniform("frost",save?1f:0f);
+            shader.setFloatUniform("dark",c.dark()?1f:0f);shader.setFloatUniform("shorts",c.shorts?1f:0f);shader.setFloatUniform("lift",l);
+            shader.setFloatUniform("pad",0f);shader.setFloatUniform("density",c.density);shader.setFloatUniform("frost",save?1f:0f);
             shader.setFloatUniform("chromatic",KrakenSettings.chromatic()&&!save?1f:0f);
             shader.setFloatUniform("strengthScale",KrakenSettings.strength()/100f);
             shader.setFloatUniform("roundness",KrakenSettings.rounding()/100f);
@@ -496,7 +503,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 }
                 if(!save&&l>0.002f&&!pill.isEmpty()){
                     iconShader.setFloatUniform("pill",pill.left,pill.top,pill.right,pill.bottom);
-                    iconShader.setFloatUniform("lift",l);iconShader.setFloatUniform("pad",0f);
+                    iconShader.setFloatUniform("density",c.density);iconShader.setFloatUniform("lift",l);iconShader.setFloatUniform("pad",0f);
                     iconShader.setFloatUniform("chromatic",KrakenSettings.chromatic()?1f:0f);
                     iconShader.setFloatUniform("strengthScale",KrakenSettings.strength()/100f);
                     iconShader.setFloatUniform("roundness",KrakenSettings.rounding()/100f);
