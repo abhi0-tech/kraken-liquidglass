@@ -56,6 +56,9 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     private float dragWindowX=Float.NaN,baseScaleX,baseScaleY,baseY,baseAlpha,appliedY,scale=1;
     private int lastDragTab=-1;
     private boolean dragging, shorts, modal;
+    private long recoveryUntil;
+    private float normalTabHeight;
+    private boolean retryPosted;
     private long selectionPulse;
     private static final float NATIVE_ALPHA=0.001f;
 
@@ -210,7 +213,9 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         power=(PowerManager)bar.getContext().getSystemService(Context.POWER_SERVICE);
     }
     @Override public void onViewAttachedToWindow(View v){
+        if(observer!=null&&observer.isAlive())observer.removeOnPreDrawListener(this);
         observer=bar.getViewTreeObserver();observer.addOnPreDrawListener(this);
+        bar.postInvalidateOnAnimation();
     }
     @Override public void onViewDetachedFromWindow(View v){
         if(observer!=null&&observer.isAlive())observer.removeOnPreDrawListener(this);
@@ -303,16 +308,27 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         scale=KrakenSettings.size()/100f;
         bar.setScaleX(baseScaleX*scale*KrakenSettings.width()/100f);bar.setScaleY(baseScaleY*scale);
         if(!measureTabs())return false;
+        // Some YouTube configurations report a shorter native pivot row on Shorts.
+        // Preserve the measured feed height (in physical pixels), without changing
+        // the width or the meaning of the user's size slider.
+        if(!shorts)normalTabHeight=tabUnion.height()/scale;
+        else if(normalTabHeight>0){
+            float ratio=normalTabHeight*scale/Math.max(1f,tabUnion.height());
+            if(ratio>0.70f&&ratio<1.45f&&Math.abs(ratio-1f)>0.02f){
+                bar.setScaleY(baseScaleY*scale*ratio);
+                if(!measureTabs())return false;
+            }
+        }
         root.getLocationInWindow(rootXY);
         int inset=0;
         WindowInsets wi=root.getRootWindowInsets();
         if(wi!=null)inset=wi.getInsets(WindowInsets.Type.navigationBars()).bottom;
-        float opticalPadding=(shorts?2:BAR_PADDING_DP)*density*scale;
+        float opticalPadding=BAR_PADDING_DP*density*scale;
         float edge=rootXY[1]+root.getHeight()-inset;
         float desiredBottom=edge-KrakenSettings.gap()*density;
         // Native hit targets and displayed tabs move together. Never move the native bar down
         // beyond its own layout/animation baseline.
-        float target=shorts?Math.min(baseY,current+edge-Math.min(6,KrakenSettings.gap())*density-tabUnion.bottom-opticalPadding):Math.min(baseY,current+desiredBottom-tabUnion.bottom-opticalPadding);
+        float target=Math.min(baseY,current+desiredBottom-tabUnion.bottom-opticalPadding);
         bar.setTranslationY(target);appliedY=bar.getTranslationY();
         if(!measureTabs())return false;
         // Use the actual native tab bounds, not the scroll view's inner padding or scroll origin.
@@ -324,19 +340,38 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     @Override public boolean onPreDraw(){
         if(failed)return true;
         try{
+            if(!KrakenSettings.enabled()){modal=false;restore();return true;}
+            boolean previousModal=modal;
             modal=PanelGlass.inspect(bar.getRootView());
-            if(!eligible()){restore();return true;}
+            if(modal){
+                // Give the native sheet ownership of visibility during its transition.
+                if(!previousModal){
+                    if(active&&Math.abs(bar.getAlpha()-NATIVE_ALPHA)<0.0001f)bar.setAlpha(baseAlpha);
+                    pressed=false;dragging=false;dragWindowX=Float.NaN;shieldOwned=false;
+                    if(shield!=null)shield.setVisibility(View.INVISIBLE);
+                    if(glass!=null)glass.invalidateSelf();
+                }
+                recoveryUntil=SystemClock.uptimeMillis()+1800;
+                retryVisibility();
+                return true;
+            }
+            if(previousModal){
+                if(active&&Math.abs(bar.getAlpha()-NATIVE_ALPHA)<0.0001f)bar.setAlpha(baseAlpha);
+                restore();recoveryUntil=SystemClock.uptimeMillis()+1800;
+            }
+            if(!eligible()){restore();retryVisibility();return true;}
             View next=bar.getRootView();
             if(next==null){restore();return true;}
             if(root!=null&&root!=next)restore();
             root=next;
             shorts=PlayerClearance.isShorts(root,bar);GlassBridge.setShortsActive(shorts);
-            if(!position()){restore();return true;}
+            if(!position()){restore();retryVisibility();return true;}
             if(glass==null){glass=new GlassOverlay(this);root.getOverlay().add(glass);}
             ensureShield();
             if(shield!=null)shield.setVisibility(modal?View.INVISIBLE:View.VISIBLE);
             if(modal){glass.invalidateSelf();return true;}
             if(!root.hasWindowFocus()&&glass.prepared)return true;
+            recoveryUntil=0;
             glass.update();
             clearance.apply(root,bar,bounds,density,glass.pill.isEmpty()?bounds.top:glass.oy+glass.pill.top);
             // Preserve native accessibility/input and layout; draw actual native children on the
@@ -347,6 +382,11 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             }
         }catch(RuntimeException|LinkageError e){fail(e);}
         return true;
+    }
+    private void retryVisibility(){
+        if(retryPosted||!bar.isAttachedToWindow()||(!modal&&SystemClock.uptimeMillis()>recoveryUntil))return;
+        retryPosted=true;
+        bar.postDelayed(()->{retryPosted=false;if(bar.isAttachedToWindow())bar.getRootView().postInvalidateOnAnimation();},100);
     }
     private void fail(Throwable e){
         if(failed)return;failed=true;
@@ -372,7 +412,27 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(x>=width||y>=height||x+sibling.getWidth()<=0||y+sibling.getHeight()<=0)continue;
             int saved=canvas.save();canvas.translate(x,y);
             if(sibling.getAlpha()<1f)canvas.saveLayerAlpha(0,0,sibling.getWidth(),sibling.getHeight(),Math.round(sibling.getAlpha()*255));
-            sibling.draw(canvas);canvas.restoreToCount(saved);
+            // Re-recording a SurfaceView/TextureView branch can change the native video
+            // position and crop overlays (including the Shorts title). Leave it to Android.
+            drawSafeBackdrop(canvas,sibling);canvas.restoreToCount(saved);
+        }
+    }
+    private static boolean containsVideo(View view){
+        if(view instanceof android.view.SurfaceView||view instanceof android.view.TextureView)return true;
+        if(view instanceof ViewGroup){ViewGroup g=(ViewGroup)view;
+            for(int i=0;i<g.getChildCount();i++)if(containsVideo(g.getChildAt(i)))return true;}
+        return false;
+    }
+    private static void drawSafeBackdrop(Canvas canvas,View v){
+        if(v instanceof android.view.SurfaceView||v instanceof android.view.TextureView)return;
+        if(!containsVideo(v)){v.draw(canvas);return;}
+        Drawable bg=v.getBackground();if(bg!=null)bg.draw(canvas);
+        if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;
+            for(int i=0;i<g.getChildCount();i++){
+                View child=g.getChildAt(i);if(child.getVisibility()!=View.VISIBLE||child.getAlpha()<=0)continue;
+                int save=canvas.save();canvas.translate(child.getLeft()-g.getScrollX(),child.getTop()-g.getScrollY());
+                canvas.concat(child.getMatrix());drawSafeBackdrop(canvas,child);canvas.restoreToCount(save);
+            }
         }
     }
     private static final class GlassOverlay extends Drawable {
@@ -410,8 +470,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             capsule.set(c.bounds);capsule.offset(-ox,-oy);
             float age=(now-c.selectionPulse)/440f;
             float pulse=!save&&age>=0&&age<1?(float)(Math.sin(Math.PI*age)*Math.exp(-age)):0;
-            float liftTarget=!save&&(c.dragging||c.pressed)?1:Math.min(1,pulse*1.7f);
-            if(save)lift.snap(0);else lift.step(liftTarget,23,dt,0.76f);
+            float liftTarget=!save&&(c.dragging||c.pressed)?1:Math.min(1,pulse*2.25f);
+            if(save)lift.snap(0);else lift.step(liftTarget,25,dt,0.65f);
             float l=Math.max(0,Math.min(1,lift.value));
             boolean moving=lift.moving(liftTarget)||(!save&&c.selectionPulse>0&&age>=0&&age<1);
             View selected=c.selectedTab();
@@ -421,29 +481,34 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 float center=Float.isNaN(c.dragWindowX)?tab.centerX():c.dragWindowX;
                 float innerPadding=2*c.density*c.scale;
                 float pillHeight=Math.min(c.bounds.height()-2*innerPadding,tab.height()+6*c.density*c.scale);
-                float pillWidth=Math.min(c.bounds.width()-2*innerPadding,Math.max(slot*1.18f,pillHeight*1.65f));
                 float minX=c.bounds.left+innerPadding,maxX=c.bounds.right-innerPadding;
-                center=Math.max(minX+pillWidth/2,Math.min(maxX-pillWidth/2,center));
+                // At the ends, fit a rounder lens around the actual icon center.
+                // Middle tabs have longer labels and retain the wide capsule.
+                boolean edgeTab=tab.left<=c.tabUnion.left+1f||tab.right>=c.tabUnion.right-1f;
+                float sideRoom=Math.max(1f,Math.min(tab.centerX()-minX,maxX-tab.centerX()));
+                float pillWidth=edgeTab?Math.min(2*sideRoom,Math.max(pillHeight,slot*0.88f))
+                    :Math.min(c.bounds.width()-2*innerPadding,Math.max(slot*1.16f,pillHeight*1.58f));
+                center=Math.max(minX,Math.min(maxX,center));
                 float halfRest=pillWidth/2;
                 if(changed){left.velocity=right.velocity=0;stretch.snap(0);}
                 // Independent center and width springs: no crossing edge springs or clamp feedback.
-                left.step(center,c.pressed?28:19,dt,save?1:0.82f);
+                left.step(center,c.pressed?30:21,dt,save?1:0.72f);
                 float speed=Math.min(1,Math.abs(left.velocity)/(950*c.density));
-                float targetStretch=save?0:Math.min(0.22f,speed*0.20f+pulse*0.10f);
+                float targetStretch=save?0:Math.min(0.30f,speed*0.25f+pulse*0.15f);
                 stretch.step(targetStretch,22,dt,0.85f);
-                float targetHalf=halfRest*(1+0.27f*l+Math.max(0,stretch.value));
+                float targetHalf=halfRest*(1+0.33f*l+Math.max(0,stretch.value));
                 right.step(targetHalf,22,dt,save?1:0.85f);
                 // At rest the lens is fully inside the bar. Only the active optical lift
                 // can overhang vertically, and never outside the screen horizontally.
-                float middle=left.value,half=Math.max(halfRest*0.9f,right.value);
-                float activeMin=c.bounds.left+innerPadding-4*c.density*l;
-                float activeMax=c.bounds.right-innerPadding+4*c.density*l;
+                float middle=left.value,half=Math.max(1f,right.value);
+                float activeMin=c.bounds.left+innerPadding-7*c.density*l;
+                float activeMax=c.bounds.right-innerPadding+7*c.density*l;
                 activeMin=Math.max(activeMin,c.rootXY[0]+2*c.density);
                 activeMax=Math.min(activeMax,c.rootXY[0]+c.root.getWidth()-2*c.density);
-                half=Math.min(half,(activeMax-activeMin)/2);
-                middle=Math.max(activeMin+half,Math.min(activeMax-half,middle));
-                float cy=capsule.centerY()-2*c.density*l;
-                float renderedHeight=pillHeight*(1+0.28f*l);
+                middle=Math.max(activeMin+1f,Math.min(activeMax-1f,middle));
+                half=Math.min(half,Math.min(middle-activeMin,activeMax-middle));
+                float cy=capsule.centerY()-5.5f*c.density*l;
+                float renderedHeight=pillHeight*(1+0.40f*l);
                 pill.set(middle-half-ox,cy-renderedHeight/2,middle+half-ox,cy+renderedHeight/2);
                 moving|=stretch.moving(targetStretch)||left.moving(center)||right.moving(targetHalf);
             }else pill.setEmpty();
@@ -451,7 +516,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             boolean capture=!prepared||moved||changed||now-lastCapture>=(save?110:(moving||c.pressed?110:42));
             if(capture){
                 Canvas sc=scene.beginRecording(w,h);
-                try{sc.drawColor(c.dark()?0xff171719:0xffeeeeef);c.drawBehind(sc,c.bar,ox,oy,w,h);}
+                try{sc.drawColor(c.shorts?0xff000000:c.dark()?0xff171719:0xffeeeeef);c.drawBehind(sc,c.bar,ox,oy,w,h);}
                 finally{scene.endRecording();}
                 Canvas lc=lens.beginRecording(w,h);
                 try{lc.drawRenderNode(scene);}finally{lens.endRecording();}
@@ -463,7 +528,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(!prepared||moved||moving||settled||configChanged||capture||foregroundDirty){
             shader.setFloatUniform("bounds",capsule.left,capsule.top,capsule.right,capsule.bottom);
             shader.setFloatUniform("pill",pill.left,pill.top,pill.right,pill.bottom);
-            shader.setFloatUniform("dark",c.dark()?1f:0f);shader.setFloatUniform("shorts",c.shorts?1f:0f);shader.setFloatUniform("lift",l);
+            shader.setFloatUniform("dark",c.dark()?1f:0f);shader.setFloatUniform("lift",l);
             shader.setFloatUniform("pad",0f);shader.setFloatUniform("frost",save?1f:0f);
             shader.setFloatUniform("chromatic",KrakenSettings.chromatic()&&!save?1f:0f);
             shader.setFloatUniform("strengthScale",KrakenSettings.strength()/100f);

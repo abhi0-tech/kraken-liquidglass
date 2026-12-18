@@ -35,7 +35,14 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
     private static boolean registered;
     static void init(Context context) {
         Context app=context.getApplicationContext();
-        if (prefs==null) prefs=app.getSharedPreferences("kraken_liquid_glass",Context.MODE_PRIVATE);
+        if (prefs==null) {
+            prefs=app.getSharedPreferences("kraken_liquid_glass",Context.MODE_PRIVATE);
+            if(!prefs.getBoolean("menu_v044",false)){
+                SharedPreferences.Editor editor=prefs.edit().putBoolean("menu_v044",true);
+                if(prefs.getInt("menu_blur",12)==12)editor.putInt("menu_blur",24);
+                editor.apply();
+            }
+        }
         if (!registered && app instanceof Application) {
             ((Application)app).registerActivityLifecycleCallbacks(new KrakenSettings());
             registered=true;
@@ -52,7 +59,8 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
     static boolean blur() { return bool("blur",false); }
     static boolean slide() { return bool("slide",true); }
     static boolean panels(){return bool("panels",true);}
-    static int menuBlur(){return number("menu_blur",12);}
+    static int menuBlur(){return number("menu_blur",24);}
+    static int menuOpacity(){return number("menu_opacity",30);}
     static int menuStrength(){return number("menu_strength",100);}
     static boolean glow() { return bool("glow",true); }
     private static boolean bool(String key,boolean fallback){return prefs==null?fallback:prefs.getBoolean(key,fallback);}
@@ -149,7 +157,8 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         SwitchPreference panels=toggle(menus,a,"Enable glass menus","panels",true);
         panels.setSummary("Video options, share sheets and supported dialogs");
         PreferenceCategory menuOptics=category(menus,a,"Menu appearance");
-        slider(menuOptics,a,"Menu blur"," dp",4,24,"menu_blur",12);
+        slider(menuOptics,a,"Menu blur"," dp",4,40,"menu_blur",24);
+        slider(menuOptics,a,"Menu surface opacity","%",20,85,"menu_opacity",30);
         slider(menuOptics,a,"Menu refraction","%",0,150,"menu_strength",100);
         Runnable update=()->{navigation.setEnabled(enabled());optics.setEnabled(enabled());menus.setEnabled(enabled());amount.setEnabled(enabled()&&blur());menuOptics.setEnabled(enabled()&&panels());};
         master.setOnPreferenceChangeListener((p,v)->{set("enabled",(Boolean)v);update.run();return true;});

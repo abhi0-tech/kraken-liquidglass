@@ -49,6 +49,38 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
     private static final class Frame {
         final Bitmap bitmap; final int x,y,w,h;
+        private Bitmap softened; private int cachedRadius=-1;
+        Bitmap blurred(float pixels){
+            int radius=Math.max(1,Math.round(pixels*bitmap.getWidth()/w));
+            if(radius==cachedRadius&&softened!=null)return softened;
+            cachedRadius=radius;
+            // Three separable box passes approximate a Gaussian without repeated
+            // displaced copies of sharp thumbnail text. Computed once per sheet.
+            int bw=bitmap.getWidth(),bh=bitmap.getHeight();
+            int[] a=new int[bw*bh],b=new int[a.length];
+            bitmap.getPixels(a,0,bw,0,0,bw,bh);
+            for(int i=0;i<3;i++){box(a,b,bw,bh,radius,true);box(b,a,bw,bh,radius,false);}
+            softened=Bitmap.createBitmap(a,bw,bh,Bitmap.Config.ARGB_8888);
+            return softened;
+        }
+        private static void box(int[] src,int[] dst,int w,int h,int r,boolean horizontal){
+            int len=horizontal?w:h,lines=horizontal?h:w,step=horizontal?1:w;
+            int count=2*r+1;
+            for(int line=0;line<lines;line++){
+                int start=horizontal?line*w:line,red=0,green=0,blue=0;
+                for(int i=-r;i<=r;i++){
+                    int c=src[start+Math.max(0,Math.min(len-1,i))*step];
+                    red+=(c>>16)&255;green+=(c>>8)&255;blue+=c&255;
+                }
+                for(int i=0;i<len;i++){
+                    dst[start+i*step]=0xff000000|((red/count)<<16)|((green/count)<<8)|(blue/count);
+                    int remove=src[start+Math.max(0,i-r)*step],add=src[start+Math.min(len-1,i+r+1)*step];
+                    red+=((add>>16)&255)-((remove>>16)&255);
+                    green+=((add>>8)&255)-((remove>>8)&255);
+                    blue+=(add&255)-(remove&255);
+                }
+            }
+        }
         Frame(Bitmap b,int x,int y,int w,int h){bitmap=b;this.x=x;this.y=y;this.w=w;this.h=h;}
     }
     // Never draw the host view tree into a second canvas. PixelCopy captures the
@@ -108,18 +140,18 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                 Dialog dialog=(Dialog)popup;Window w=dialog.getWindow();if(w==null)return;
                 View decor=w.getDecorView();Activity a=owner(dialog.getContext());if(a==null)return;
                 resumed(a);View backdrop=a.getWindow().getDecorView();freeze(backdrop,decor);
-                watchPopup(decor,backdrop,()->dialog.isShowing(),true);
+                watchPopup(decor,backdrop,()->dialog.isShowing(),true,w);
             }else if(popup instanceof PopupWindow){
                 PopupWindow p=(PopupWindow)popup;View content=p.getContentView();if(content==null)return;
                 Activity a=owner(content.getContext());if(a==null)return;
                 resumed(a);freeze(a.getWindow().getDecorView(),content);
-                watchPopup(content,a.getWindow().getDecorView(),()->p.isShowing(),false);
+                watchPopup(content,a.getWindow().getDecorView(),()->p.isShowing(),false,null);
             }
         }catch(RuntimeException|LinkageError e){Log.w("KrakenGlass","Panel hook unavailable",e);}
     }
     // Show hooks sometimes run before the sheet has measured. Observe only
     // until a bounded native surface is available; remove the observer afterwards.
-    private static void watchPopup(View decor,View host,java.util.function.BooleanSupplier showing,boolean dialog){
+    private static void watchPopup(View decor,View host,java.util.function.BooleanSupplier showing,boolean dialog,Window window){
         decor.post(()->{
             ViewTreeObserver observer=decor.getViewTreeObserver();
             if(!observer.isAlive())return;
@@ -133,7 +165,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                             View sheet=findSheet(decor);
                             if(sheet==null&&(!dialog||decor.getHeight()<host.getHeight()*0.90f))
                                 sheet=dialog?decor.findViewById(android.R.id.content):decor;
-                            if(sheet!=null)done=install(sheet,host);
+                            if(sheet!=null){done=install(sheet,host);if(done&&window!=null)window.setDimAmount(0.20f);}
                         }
                     }catch(RuntimeException|LinkageError e){done=true;Log.w("KrakenGlass","Popup surface fallback",e);}
                     if(done&&observer.isAlive())observer.removeOnPreDrawListener(this);
@@ -147,24 +179,32 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         if(root==null)return false;
         long now=SystemClock.uptimeMillis();Long prev=scans.get(root);
         WeakReference<View> ref=visibleSheets.get(root);View sheet=ref==null?null:ref.get();
-        if(prev==null||now-prev>=90||sheet!=null&&!sheet.isShown()){
+        if(prev==null||now-prev>=90||sheet!=null&&!actuallyVisible(sheet)){
             scans.put(root,now);sheet=findSheet(root);visibleSheets.put(root,new WeakReference<>(sheet));
             if(sheet!=null&&enabled()&&!installed.containsKey(sheet)){
                 View candidate=sheet;candidate.post(()->{if(candidate.isShown())install(candidate,root);});
             }
         }
-        if(sheet!=null&&sheet.isShown()&&sheet.isAttachedToWindow())return true;
+        if(sheet!=null&&actuallyVisible(sheet))return true;
         // A fullscreen share wrapper is a modal, but is not itself a glass panel.
         int id=root.getResources().getIdentifier("unified_share_panel","id",root.getContext().getPackageName());
         View share=id==0?null:root.findViewById(id);
-        return share!=null&&share.isShown()&&share.getGlobalVisibleRect(new Rect());
+        return share!=null&&actuallyVisible(share);
+    }
+    private static boolean actuallyVisible(View v){
+        if(!v.isShown()||!v.isAttachedToWindow()||!v.getGlobalVisibleRect(new Rect()))return false;
+        for(View current=v;current!=null;){
+            if(current.getAlpha()<0.05f||current.getVisibility()!=View.VISIBLE)return false;
+            ViewParent parent=current.getParent();current=parent instanceof View?(View)parent:null;
+        }
+        return true;
     }
     private static View findSheet(View root){
         for(String name:SHEETS){
             int id=root.getResources().getIdentifier(name,"id",root.getContext().getPackageName());
             if(id==0)continue;
             View v=root.findViewById(id);
-            if(!(v instanceof ViewGroup)||!v.isShown()||v.getAlpha()<0.05f)continue;
+            if(!(v instanceof ViewGroup)||!actuallyVisible(v))continue;
             if(validSurface(v,root))return innerSurface(v);
             // Android's bounded sheet may live inside a full-window share wrapper.
             if(name.equals("unified_share_panel")){
@@ -239,7 +279,8 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         target=new WeakReference<>(v);this.frame=frame;
         density=v.getResources().getDisplayMetrics().density;
         dark=(v.getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
-        backdrop=new BitmapShader(frame.bitmap,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
+        backdrop=new BitmapShader(frame.blurred(KrakenSettings.menuBlur()*density),Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
+        backdrop.setFilterMode(BitmapShader.FILTER_MODE_LINEAR);
         shader.setInputShader("backdrop",backdrop);
     }
     private void restore(View v){
@@ -273,7 +314,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             shader.setFloatUniform("dark",dark?1:0);
             shader.setFloatUniform("strengthScale",KrakenSettings.menuStrength()/100f);
             shader.setFloatUniform("chromatic",KrakenSettings.chromatic()?1:0);
-            shader.setFloatUniform("blur",KrakenSettings.menuBlur()*density);
+            shader.setFloatUniform("opacity",KrakenSettings.menuOpacity()/100f);
             // Composite in a single native RenderNode. No background replacements,
             // extra rounded wrapper, duplicated text, or recursive video drawing.
             v.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader,"scene"));

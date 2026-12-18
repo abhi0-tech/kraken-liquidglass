@@ -29,6 +29,7 @@ public final class GlassBridge {
     }
     public static void popupShown(Object popup){if(Build.VERSION.SDK_INT>=33)PanelGlass.shown(popup);}
     public static void shortsRoot(View view){if(Build.VERSION.SDK_INT>=33)PlayerClearance.registerShorts(view);}
+    public static void shortsViewport(View v){if(Build.VERSION.SDK_INT>=33)PlayerClearance.registerViewport(v);}
     public static void shortsController(Object c){if(Build.VERSION.SDK_INT>=33)PlayerClearance.registerShortsController(c);}
     public static int shortsBottomRoom(int room){return Build.VERSION.SDK_INT>=33?PlayerClearance.shortsBottomRoom(room):room;}
     static void setShortsActive(boolean active){}

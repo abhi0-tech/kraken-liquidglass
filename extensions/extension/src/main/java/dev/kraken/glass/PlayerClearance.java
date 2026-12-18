@@ -12,6 +12,10 @@ import java.lang.reflect.Method;
 /** Native player layout coordination. Never translate an individual video or controls view. */
 final class PlayerClearance {
     private static WeakReference<View> shortsRoot=new WeakReference<>(null);
+    private static WeakReference<View> shortsViewport=new WeakReference<>(null);
+    private WeakReference<View> adjustedViewport=new WeakReference<>(null);
+    private int baseMargin,appliedMargin;
+    static void registerViewport(View v){if(v!=null)shortsViewport=new WeakReference<>(v);}
     private WeakReference<View> paddedShorts=new WeakReference<>(null);
     private int basePadding,appliedPadding;
     private final java.util.WeakHashMap<ViewGroup,boolean[]> footerClips=new java.util.WeakHashMap<>();
@@ -43,8 +47,34 @@ final class PlayerClearance {
     private void applyShorts(float ceiling,float density){
         View fragment=shortsRoot.get();if(fragment==null)return;
         long now=android.os.SystemClock.uptimeMillis();
-        if(paddedShorts.get()==fragment&&now-lastShortsUpdate<100)return;
+        if((paddedShorts.get()==fragment||adjustedViewport.get()!=null)&&now-lastShortsUpdate<100)return;
         lastShortsUpdate=now;
+        // Use the very same measured view that YouTube's native Shorts inset
+        // controller (mef) uses. A bottom margin remeasures video AND overlay,
+        // instead of padding the fragment and clipping its absolute Litho footer.
+        View viewport=shortsViewport.get();
+        if(viewport!=null&&contains(fragment,viewport)&&viewport.isShown()
+                &&viewport.getLayoutParams() instanceof ViewGroup.MarginLayoutParams){
+            if(adjustedViewport.get()!=viewport){
+                restoreShorts();
+                adjustedViewport=new WeakReference<>(viewport);
+                baseMargin=appliedMargin=((ViewGroup.MarginLayoutParams)viewport.getLayoutParams()).bottomMargin;
+            }
+            ViewGroup.MarginLayoutParams lp=(ViewGroup.MarginLayoutParams)viewport.getLayoutParams();
+            if(lp.bottomMargin!=appliedMargin)baseMargin=lp.bottomMargin;
+            viewport.getLocationInWindow(xy);
+            float naturalBottom=xy[1]+viewport.getHeight()+lp.bottomMargin-baseMargin;
+            // Reserve a stable gap above the glass; native footer/seekbar remain
+            // inside the remeasured player rather than being independently lifted.
+            int extra=Math.max(0,(int)Math.ceil(naturalBottom-ceiling+8*density));
+            int desired=baseMargin+Math.min(extra,Math.round(fragment.getHeight()*0.22f));
+            if(Math.abs(desired-lp.bottomMargin)>2){
+                lp.bottomMargin=desired;viewport.setLayoutParams(lp);appliedMargin=desired;
+                Log.i("KrakenGlass","Native Shorts viewport margin="+desired+" baseline="+baseMargin+" view="+viewport.getClass().getName());
+            }else appliedMargin=lp.bottomMargin;
+            return;
+        }
+        restoreViewport();
         if(paddedShorts.get()!=fragment){
             restoreShorts();paddedShorts=new WeakReference<>(fragment);
             basePadding=appliedPadding=fragment.getPaddingBottom();
@@ -126,7 +156,16 @@ final class PlayerClearance {
         if(progress!=null&&Math.abs(progress.getTranslationY()-progressApplied)<0.75f)progress.setTranslationY(progressBase);
         shiftedProgress=new WeakReference<>(null);
     }
+    private void restoreViewport(){
+        View v=adjustedViewport.get();
+        if(v!=null&&v.getLayoutParams() instanceof ViewGroup.MarginLayoutParams){
+            ViewGroup.MarginLayoutParams lp=(ViewGroup.MarginLayoutParams)v.getLayoutParams();
+            if(lp.bottomMargin==appliedMargin&&lp.bottomMargin!=baseMargin){lp.bottomMargin=baseMargin;v.setLayoutParams(lp);}
+        }
+        adjustedViewport=new WeakReference<>(null);
+    }
     private void restoreShorts(){
+        restoreViewport();
         restoreProgress();
         View fragment=paddedShorts.get();
         if(fragment!=null&&fragment.getPaddingBottom()==appliedPadding&&basePadding!=appliedPadding)

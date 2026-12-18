@@ -104,6 +104,25 @@ val liquidGlassPatch = patch(
             "invoke-static/range {p1 .. p1}, $BRIDGE->shortsRoot(Landroid/view/View;)V"
         )
 
+        // The native Shorts inset controller uses its seventh parameter as the
+        // viewport that receives bottom margins. Hook the initialized constructor
+        // rather than adding fragment padding that clips Litho footer content.
+        val shortsViewportConstructor = runCatching { mutableClassDefBy("Lmef;") }.getOrNull()
+            ?.methods?.firstOrNull {
+                it.name == "<init>" && it.parameterTypes.size == 8 &&
+                    it.parameterTypes[6].toString() == "Landroid/view/View;" &&
+                    it.parameterTypes[7].toString() == "I" && it.implementation != null
+            }
+        shortsViewportConstructor?.let { ctor ->
+            val returns = ctor.instructions.mapIndexedNotNull { i, instruction ->
+                if (instruction.opcode == Opcode.RETURN_VOID) i else null
+            }
+            returns.asReversed().forEach { index ->
+                ctor.addInstructionsAtControlFlowLabel(index,
+                    "invoke-static/range {p7 .. p7}, $BRIDGE->shortsViewport(Landroid/view/View;)V")
+            }
+        }
+
         // Call sites verified against the supplied clean 21.35.448 APK.
         // Hook only void show calls; preserve registers, native listeners and return behavior.
         val popupOwners = listOf(
