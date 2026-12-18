@@ -1,4 +1,4 @@
-# Kraken Liquid Glass — v0.2.0 source
+# Kraken Liquid Glass — v0.2.1 source
 
 Standalone design patch for use alongside the official patch source in Morphe Manager.
 Not affiliated with the Morphe project.
@@ -12,7 +12,7 @@ Not affiliated with the Morphe project.
 ## Implementation
 - Own unique extension namespace, no dependency on Morphe runtime classes.
 - Hooks all native PivotBar constructor returns by exact class, with optional selection and touch dispatcher hooks. No changes to touch return values, actions, account or playback code.
-- Records intersecting lower-z native view siblings into a padded RenderNode and applies the Kraken Messages V19.5 AGSL lens. The independent foreground shader refracts the native tab container during lift.
+- APK inspection confirmed PivotBar extends HorizontalScrollView and hosts a LinearLayout of native buttons. v0.2.1 records intersecting lower-z native siblings in absolute window coordinates, with a padded RenderNode and zero-offset shader coordinates. A decor overlay composites the Messages V19.5 lens and independently recorded native tab foreground to avoid scroll-view clipping.
 - Full mode: 2 physical-pixel blur, optional channel dispersion, rim illumination, spring slide and press lift/expansion.
 - Android system power saver: 5 physical-pixel blur, no refraction, dispersion, lift or expansion; fixed resting-size pill slides horizontally.
 - Does not intentionally sample protected video surfaces; SurfaceView pixels and layers that are not behind the bar are not available.
@@ -48,7 +48,7 @@ GitHub Actions compiles the MPP and uploads a test artifact. v0.1.0 compiled but
 - Capture order approximates native drawing order from child order and Z; custom child order, transformations and clipping may need adaptation.
 - The renderer attempts region-constrained hardware drawing but does not guarantee video content, perfect frame synchronization or zero jank. RenderEffect wrappers are recreated when uniforms update, and need profiling.
 - Drag moves the visual selector only while native scrolling/taps are left intact. Releasing a drag does not inject synthetic tab clicks.
-- Runtime settings and the Messages V19.5 shader port are implemented but require on-device verification. The native five-tab geometry is scaled rather than identical to the Messages tab layout.
+- Runtime settings and the Messages V19.5 shader port are implemented but require on-device verification. The native five-tab geometry is scaled rather than identical to the Messages tab layout. The rendering overlay leaves the original bar nearly transparent but interactive; verify accessibility, overlay ordering, rotation, mini-player, and keyboard behavior on-device.
 
 ## Upstream references
 - https://github.com/MorpheApp/morphe-patches/tree/v2.6.0

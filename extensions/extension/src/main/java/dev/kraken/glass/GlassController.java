@@ -4,410 +4,352 @@ import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
-import android.graphics.Paint;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.RenderEffect;
 import android.graphics.RenderNode;
 import android.graphics.RuntimeShader;
+import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
+import android.view.WindowInsets;
 import java.lang.ref.WeakReference;
 import java.util.WeakHashMap;
-import android.util.Log;
 
-/** Experimental, view-local glass implementation. Does not consume touches or change tab actions. */
+/**
+ * YouTube 21.35.448 PivotBar is a HorizontalScrollView containing one LinearLayout.
+ * Compose in window pixels on a decor overlay, not inside that scroll view's clipped
+ * background. Native tab views remain the source of rendering and handle input.
+ */
 final class GlassController implements View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener {
-    private static final WeakHashMap<View, WeakReference<GlassController>> INSTANCES = new WeakHashMap<>();
+    private static final WeakHashMap<View,WeakReference<GlassController>> INSTANCES=new WeakHashMap<>();
     private final View bar;
     private final PowerManager power;
-    private GlassDrawable glass;
-    private boolean transformed;
-    private float baseScaleX=1,baseScaleY=1,baseY,appliedY,scale=1;
-    private ViewGroup unclippedParent;
-    private boolean parentClip, parentPaddingClip;
-    private View iconLayer;
-    private RuntimeShader iconShader;
-    private boolean iconActive;
-    private final int[] iconXY=new int[2];
-    static void refreshAll() {
-        for (WeakReference<GlassController> ref : INSTANCES.values()) {
-            GlassController c=ref.get();
-            if(c!=null) c.bar.postInvalidateOnAnimation();
-        }
-    }
-    private Drawable stock;
+    private final float density;
+    private final int[] xy=new int[2],rootXY=new int[2];
+    private final Rect visible=new Rect();
+    private final RectF bounds=new RectF(),tabUnion=new RectF(),tmp=new RectF();
     private ViewTreeObserver observer;
-    private WeakReference<View> selected = new WeakReference<>(null);
-    private boolean failed, pressed;
-    private float dragX = Float.NaN;
-    private final int[] barXY = new int[2], tabXY = new int[2];
-    private final RectF tabRect = new RectF();
+    private WeakReference<View> selected=new WeakReference<>(null);
+    private GlassOverlay glass;
+    private View root;
+    private boolean active,failed,pressed,logged;
+    private float dragWindowX=Float.NaN,baseScaleX,baseScaleY,baseY,baseAlpha,appliedY,scale=1;
+    private int lastDragTab=-1;
+    private static final float NATIVE_ALPHA=0.001f;
 
     static void attach(View bar) {
-        if (get(bar) != null) return;
-        GlassController c = new GlassController(bar);
-        INSTANCES.put(bar, new WeakReference<>(c));
+        if(get(bar)!=null)return;
+        GlassController c=new GlassController(bar);
+        INSTANCES.put(bar,new WeakReference<>(c));
         bar.addOnAttachStateChangeListener(c);
-        if (bar.isAttachedToWindow()) c.onViewAttachedToWindow(bar);
+        if(bar.isAttachedToWindow()) c.onViewAttachedToWindow(bar);
     }
     private static GlassController get(View bar) {
-        WeakReference<GlassController> ref = INSTANCES.get(bar);
-        return ref == null ? null : ref.get();
+        WeakReference<GlassController> ref=INSTANCES.get(bar);
+        return ref==null?null:ref.get();
     }
-    static void selection(View tab, boolean active) {
-        if (!active) return;
-        for (View v = tab; v != null; ) {
-            GlassController c = get(v);
-            if (c != null) {
-                c.selected = new WeakReference<>(tab);
-                c.bar.postInvalidateOnAnimation();
-                return;
-            }
-            ViewParent p = v.getParent();
-            v = p instanceof View ? (View)p : null;
+    static void refreshAll() {
+        for(WeakReference<GlassController> ref:INSTANCES.values()){
+            GlassController c=ref.get();
+            if(c!=null)c.bar.postInvalidateOnAnimation();
         }
     }
-    static void touch(View bar, MotionEvent event) {
-        GlassController c = get(bar);
-        if (c == null || !KrakenSettings.enabled()) return;
-        switch (event.getActionMasked()) {
+    static void selection(View tab,boolean active) {
+        if(!active)return;
+        for(View v=tab;v!=null;){
+            GlassController c=get(v);
+            if(c!=null){c.selected=new WeakReference<>(tab);c.bar.postInvalidateOnAnimation();return;}
+            ViewParent p=v.getParent();v=p instanceof View?(View)p:null;
+        }
+    }
+    static void touch(View bar,MotionEvent event) {
+        GlassController c=get(bar);
+        if(c==null||!c.active||!KrakenSettings.enabled())return;
+        switch(event.getActionMasked()){
             case MotionEvent.ACTION_DOWN:
-                c.pressed = true;
-                c.dragX = event.getX();
-                break;
+                c.pressed=true;c.dragWindowX=event.getRawX();c.lastDragTab=c.nearestTab(c.dragWindowX);break;
             case MotionEvent.ACTION_MOVE:
-                if (c.pressed) c.dragX = event.getX();
+                if(c.pressed){
+                    c.dragWindowX=event.getRawX();
+                    int tab=c.nearestTab(c.dragWindowX);
+                    if(tab!=c.lastDragTab&&tab>=0){
+                        c.lastDragTab=tab;
+                        if(!c.saving())bar.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                    }
+                }
                 break;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
-                c.pressed = false;
-                c.dragX = Float.NaN;
-                break;
-            default: return;
+                c.pressed=false;c.dragWindowX=Float.NaN;c.lastDragTab=-1;break;
+            default:return;
         }
         bar.postInvalidateOnAnimation();
     }
-    private GlassController(View bar) {
-        this.bar = bar;
-        power = (PowerManager) bar.getContext().getSystemService(Context.POWER_SERVICE);
-        
+    private GlassController(View bar){
+        this.bar=bar;density=bar.getResources().getDisplayMetrics().density;
+        power=(PowerManager)bar.getContext().getSystemService(Context.POWER_SERVICE);
     }
-    @Override public void onViewAttachedToWindow(View view) {
-        observer = bar.getViewTreeObserver();
-        observer.addOnPreDrawListener(this);
+    @Override public void onViewAttachedToWindow(View v){
+        observer=bar.getViewTreeObserver();observer.addOnPreDrawListener(this);
     }
-    @Override public void onViewDetachedFromWindow(View view) {
-        if (observer != null && observer.isAlive()) observer.removeOnPreDrawListener(this);
-        observer = null;
-        restore();
-        if(glass!=null) glass.release();
-        pressed = false;
-        dragX = Float.NaN;
+    @Override public void onViewDetachedFromWindow(View v){
+        if(observer!=null&&observer.isAlive())observer.removeOnPreDrawListener(this);
+        observer=null;restore();
     }
-    private void restore() {
-        if (glass!=null && bar.getBackground() == glass) setBackgroundPreservingPadding(stock);
-        stock = null;
-        clearIcons();
-        if(transformed) {
-            if(Math.abs(bar.getTranslationY()-appliedY)<0.5f) bar.setTranslationY(baseY);
-            bar.setScaleX(baseScaleX); bar.setScaleY(baseScaleY);
-            transformed=false; scale=1;
+    private boolean saving(){return power!=null&&power.isPowerSaveMode();}
+    private boolean dark(){return (bar.getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;}
+    private ViewGroup tabs(){
+        if(!(bar instanceof ViewGroup))return null;
+        ViewGroup g=(ViewGroup)bar;
+        return g.getChildCount()==1&&g.getChildAt(0) instanceof android.widget.LinearLayout?(ViewGroup)g.getChildAt(0):null;
+    }
+    private boolean eligible(){
+        if(!KrakenSettings.enabled()||!bar.isShown()||!bar.isHardwareAccelerated()
+            ||bar.getWidth()<bar.getHeight()*2||bar.getWidth()==0||bar.getHeight()==0||tabs()==null)return false;
+        Drawable bg=bar.getBackground();
+        if(bg!=null&&bg.getClass().getName().contains("GlassCapsuleDrawable"))return false;
+        return bar.getGlobalVisibleRect(visible)&&visible.width()>0&&visible.height()>0;
+    }
+    private void rect(View v,RectF out){
+        v.getLocationInWindow(xy);
+        out.set(xy[0],xy[1],xy[0]+v.getWidth()*bar.getScaleX(),xy[1]+v.getHeight()*bar.getScaleY());
+    }
+    private boolean measureTabs(){
+        ViewGroup t=tabs();if(t==null)return false;
+        tabUnion.setEmpty();
+        for(int i=0;i<t.getChildCount();i++){
+            View v=t.getChildAt(i);
+            if(v.getVisibility()!=View.VISIBLE||v.getWidth()<=0||v.getHeight()<=0)continue;
+            rect(v,tmp);tabUnion.union(tmp);
         }
-        if(unclippedParent!=null) {
-            unclippedParent.setClipChildren(parentClip);
-            unclippedParent.setClipToPadding(parentPaddingClip);
-            unclippedParent=null;
+        return !tabUnion.isEmpty();
+    }
+    private int nearestTab(float x){
+        ViewGroup t=tabs();if(t==null)return -1;
+        int best=-1;float distance=Float.MAX_VALUE;
+        for(int i=0;i<t.getChildCount();i++){
+            View v=t.getChildAt(i);if(v.getVisibility()!=View.VISIBLE||v.getWidth()==0)continue;
+            rect(v,tmp);float d=Math.abs(x-tmp.centerX());
+            if(d<distance){distance=d;best=i;}
         }
-        pressed=false; dragX=Float.NaN;
-        if(glass!=null) {glass.release();glass=null;}
+        return best;
     }
-    private void setBackgroundPreservingPadding(Drawable background) {
-        int l=bar.getPaddingLeft(), t=bar.getPaddingTop(), r=bar.getPaddingRight(), b=bar.getPaddingBottom();
-        bar.setBackground(background);
-        bar.setPadding(l,t,r,b);
+    private View selectedTab(){
+        ViewGroup t=tabs();if(t==null)return null;
+        View v=selected.get();
+        if(v!=null&&v.getParent()==t&&v.isShown()&&v.isSelected())return v;
+        for(int i=0;i<t.getChildCount();i++){
+            View child=t.getChildAt(i);
+            if(child.isShown()&&(child.isSelected()||child.isActivated()))return child;
+        }
+        return null;
     }
-    boolean saving() { return power != null && power.isPowerSaveMode(); }
-    boolean dark() {
-        return (bar.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                == Configuration.UI_MODE_NIGHT_YES;
+    private void restore(){
+        if(glass!=null){
+            if(root!=null)root.getOverlay().remove(glass);
+            glass.release();glass=null;
+        }
+        if(active){
+            if(Math.abs(bar.getTranslationY()-appliedY)<1f)bar.setTranslationY(baseY);
+            bar.setScaleX(baseScaleX);bar.setScaleY(baseScaleY);
+            if(Math.abs(bar.getAlpha()-NATIVE_ALPHA)<0.0001f)bar.setAlpha(baseAlpha);
+        }
+        root=null;active=false;pressed=false;dragWindowX=Float.NaN;lastDragTab=-1;
     }
-    private boolean eligible() {
-        if (!bar.isShown() || bar.getWidth() <= 0 || bar.getHeight() <= 0 ||
-                bar.getWidth() < bar.getHeight()*2 || !bar.isHardwareAccelerated()) return false;
-        Drawable background = bar.getBackground();
-        // Never fight the official floating-glass pre-draw listener.
-        return background == null || background == glass ||
-                !background.getClass().getName().contains("GlassCapsuleDrawable");
+    private boolean position(){
+        float current=bar.getTranslationY();
+        if(!active){
+            baseScaleX=bar.getScaleX();baseScaleY=bar.getScaleY();
+            baseY=current;baseAlpha=bar.getAlpha();
+            if(baseAlpha<0.05f||baseY>bar.getHeight()*0.35f)return false;
+            active=true;
+        }else{
+            if(Math.abs(current-appliedY)>1f)baseY=current;
+            if(Math.abs(bar.getAlpha()-NATIVE_ALPHA)>0.0001f)baseAlpha=bar.getAlpha();
+            if(baseAlpha<0.05f||baseY>bar.getHeight()*0.35f)return false;
+        }
+        scale=KrakenSettings.size()/100f;
+        bar.setScaleX(baseScaleX*scale);bar.setScaleY(baseScaleY*scale);
+        if(!measureTabs())return false;
+        root.getLocationInWindow(rootXY);
+        int inset=0;
+        WindowInsets wi=root.getRootWindowInsets();
+        if(wi!=null)inset=wi.getInsets(WindowInsets.Type.navigationBars()).bottom;
+        float opticalPadding=3*density*scale;
+        float edge=rootXY[1]+root.getHeight()-inset;
+        float desiredBottom=edge-KrakenSettings.gap()*density;
+        // Native hit targets and displayed tabs move together. Never move the native bar down
+        // beyond its own layout/animation baseline.
+        float target=Math.min(baseY,current+desiredBottom-tabUnion.bottom-opticalPadding);
+        bar.setTranslationY(target);appliedY=bar.getTranslationY();
+        if(!measureTabs())return false;
+        // Use the actual native tab bounds, not the scroll view's inner padding or scroll origin.
+        // Add vertical breathing room beyond the icons/labels and let the lens overhang safely.
+        bounds.set(tabUnion.left+2*density*scale,tabUnion.top-opticalPadding,
+                   tabUnion.right-2*density*scale,tabUnion.bottom+opticalPadding);
+        return bounds.width()>bounds.height()*2&&bounds.height()>8;
     }
-    @Override public boolean onPreDraw() {
-        if (failed) return true;
-        try {
-            if (!KrakenSettings.enabled() || !eligible()) { restore(); return true; }
-            if(glass==null) glass=new GlassDrawable(this);
-            transform();
-            if (!transformed) { restore(); return true; }
-            if (bar.getBackground() != glass) {
-                stock = bar.getBackground();
-                setBackgroundPreservingPadding(glass);
-            }
+    @Override public boolean onPreDraw(){
+        if(failed)return true;
+        try{
+            if(!eligible()){restore();return true;}
+            View next=bar.getRootView();
+            if(next==null){restore();return true;}
+            if(root!=null&&root!=next)restore();
+            root=next;
+            if(!position()){restore();return true;}
+            if(glass==null){glass=new GlassOverlay(this);root.getOverlay().add(glass);}
             glass.update();
-        } catch (RuntimeException | LinkageError error) {
-            fail(error);
-        }
+            // Preserve native accessibility/input and layout; draw actual native children on the
+            // optical layer. A non-zero alpha avoids marking the interactive views invisible.
+            if(glass.prepared&&bar.getAlpha()!=NATIVE_ALPHA)bar.setAlpha(NATIVE_ALPHA);
+            if(!logged&&glass.prepared){
+                logged=true;Log.i("KrakenGlass","Overlay ready; native tabs="+tabs().getChildCount()+" bounds="+bounds+" root="+root.getWidth()+"x"+root.getHeight());
+            }
+        }catch(RuntimeException|LinkageError e){fail(e);}
         return true;
     }
-    private void transform() {
-        float current=bar.getTranslationY();
-        if(!transformed) {
-            baseScaleX=bar.getScaleX(); baseScaleY=bar.getScaleY(); baseY=current;
-        } else if(Math.abs(current-appliedY)>0.5f) baseY=current;
-        // Native hide/show translations take priority.
-        if(baseY>bar.getHeight()*0.5f) { restore(); return; }
-        scale=KrakenSettings.size()/100f;
-        bar.setScaleX(baseScaleX*scale); bar.setScaleY(baseScaleY*scale);
-        float density=bar.getResources().getDisplayMetrics().density;
-        float shrink=(bar.getHeight()-bar.getPivotY())*(1-scale);
-        appliedY=baseY-Math.max(0,KrakenSettings.gap()*density-shrink);
-        bar.setTranslationY(appliedY);
-        transformed=true;
-        if(unclippedParent==null && bar.getParent() instanceof ViewGroup) {
-            unclippedParent=(ViewGroup)bar.getParent();
-            parentClip=unclippedParent.getClipChildren();
-            parentPaddingClip=unclippedParent.getClipToPadding();
-            unclippedParent.setClipChildren(false);
-            unclippedParent.setClipToPadding(false);
-        }
-    }
-    private void clearIcons() {
-        if(iconActive && iconLayer!=null) iconLayer.setRenderEffect(null);
-        iconActive=false; iconLayer=null;
-    }
-    private void refractIcons(RectF pill,float lift) {
-        if(lift<0.002f || !(bar instanceof ViewGroup)) { clearIcons(); return; }
-        ViewGroup g=(ViewGroup)bar;
-        if(g.getChildCount()==0 || !(g.getChildAt(0) instanceof ViewGroup)) {
-            // A single native tab container is the safe foreground render layer.
-            clearIcons(); return;
-        }
-        View layer=g.getChildAt(0);
-        if(iconLayer!=layer) { clearIcons(); iconLayer=layer; }
-        if(iconShader==null) iconShader=new RuntimeShader(GlassShader.ICONS);
-        bar.getLocationInWindow(barXY); layer.getLocationInWindow(iconXY);
-        float dx=(iconXY[0]-barXY[0])/scale,dy=(iconXY[1]-barXY[1])/scale;
-        iconShader.setFloatUniform("pill",pill.left-dx,pill.top-dy,pill.right-dx,pill.bottom-dy);
-        iconShader.setFloatUniform("lift",lift);
-        iconShader.setFloatUniform("pad",0f);
-        iconShader.setFloatUniform("chromatic",KrakenSettings.chromatic()?1f:0f);
-        layer.setRenderEffect(RenderEffect.createRuntimeShaderEffect(iconShader,"scene"));
-        iconActive=true;
-    }
-    private ViewGroup tabs() {
-        if(bar instanceof ViewGroup) {
-            ViewGroup g=(ViewGroup)bar;
-            if(g.getChildCount()>0 && g.getChildAt(0) instanceof ViewGroup) return (ViewGroup)g.getChildAt(0);
-            return g;
-        }
-        return null;
-    }
-    private int tabCount() {
-        ViewGroup g=tabs(); int count=0;
-        if(g!=null) for(int i=0;i<g.getChildCount();i++) if(g.getChildAt(i).getVisibility()==View.VISIBLE) count++;
-        return Math.max(1,count);
-    }
-    private boolean nativePressed(View v) {
-        if(v.isPressed()) return true;
-        if(v instanceof ViewGroup) {
-            ViewGroup g=(ViewGroup)v;
-            for(int i=0;i<g.getChildCount();i++) if(nativePressed(g.getChildAt(i))) return true;
-        }
-        return false;
-    }
-    void fail(Throwable error) {
-        if (failed) return;
-        failed = true;
-        Log.w("KrakenGlass", "Renderer disabled for this navigation instance", error);
+    private void fail(Throwable e){
+        if(failed)return;failed=true;
+        Log.w("KrakenGlass","Overlay failed; restoring native navigation",e);
         bar.post(this::restore);
     }
-    private View findSelected(View view) {
-        if (view != bar && view.isShown() && view.isSelected() && view.getWidth() > 0) return view;
-        if (view instanceof ViewGroup) {
-            ViewGroup g = (ViewGroup)view;
-            for (int i=0;i<g.getChildCount();i++) {
-                View found = findSelected(g.getChildAt(i));
-                if (found != null) return found;
-            }
+    /** Sample only native layers beneath the PivotBar branch, in absolute window coordinates. */
+    private void drawBehind(Canvas canvas,View branch,int ox,int oy,int width,int height){
+        ViewParent p=branch.getParent();if(!(p instanceof ViewGroup))return;
+        ViewGroup g=(ViewGroup)p;
+        drawBehind(canvas,g,ox,oy,width,height);
+        Drawable bg=g.getBackground();
+        if(bg!=null){
+            g.getLocationInWindow(xy);int saved=canvas.save();
+            canvas.translate(xy[0]-ox,xy[1]-oy);bg.draw(canvas);canvas.restoreToCount(saved);
         }
-        return null;
-    }
-    RectF selectedRect() {
-        View v = selected.get();
-        if (v == null || !v.isShown() || !v.isSelected()) v = findSelected(bar);
-        if (v == null || v == bar || v.getWidth() == 0) return null;
-        bar.getLocationInWindow(barXY);
-        v.getLocationInWindow(tabXY);
-        float x=(tabXY[0]-barXY[0])/scale,y=(tabXY[1]-barXY[1])/scale;
-        tabRect.set(x,y,x+v.getWidth(),y+v.getHeight());
-        return tabRect;
-    }
-
-    /**
-     * Record only intersecting siblings below the bar's branch plus ancestor backgrounds.
-     * No screenshots, PixelCopy, video surface readback or bitmap allocations.
-     * This supports ordinary hardware-drawn views; separate video surfaces are not sampleable.
-     */
-    private void capture(RenderNode node, int width, int height, int pad) {
-        bar.getLocationInWindow(barXY);
-        Canvas canvas = node.beginRecording(width+2*pad,height+2*pad);
-        try {
-            canvas.drawColor(dark()?0xff171719:0xffeeeeef);
-            canvas.translate(pad,pad);
-            canvas.scale(1/scale,1/scale);
-            drawBehind(canvas, bar, width,height,pad);
-        } finally { node.endRecording(); }
-    }
-    private void drawBehind(Canvas canvas, View branch, int width, int height,int pad) {
-        ViewParent parent = branch.getParent();
-        if (!(parent instanceof ViewGroup)) return;
-        ViewGroup group = (ViewGroup) parent;
-        drawBehind(canvas, group, width,height,pad);
-        // More opaque ancestor backgrounds legitimately occlude content below them.
-        Drawable background = group.getBackground();
-        if (background != null) {
-            group.getLocationInWindow(tabXY);
-            int save=canvas.save();
-            canvas.translate(tabXY[0]-barXY[0],tabXY[1]-barXY[1]);
-            background.draw(canvas);
-            canvas.restoreToCount(save);
-        }
-        int branchIndex = group.indexOfChild(branch);
-        for (int i=0;i<group.getChildCount();i++) {
-            View sibling = group.getChildAt(i);
-            if (sibling == branch || sibling.getVisibility()!=View.VISIBLE ||
-                sibling.getZ()>branch.getZ() || (sibling.getZ()==branch.getZ() && i>=branchIndex)) continue;
-            sibling.getLocationInWindow(tabXY);
-            int x=tabXY[0]-barXY[0], y=tabXY[1]-barXY[1];
-            if (x>=scale*(width+pad) || y>=scale*(height+pad) || x+sibling.getWidth()<=-scale*pad || y+sibling.getHeight()<=-scale*pad) continue;
-            int save=canvas.save();
-            canvas.translate(x,y);
-            if (sibling.getAlpha()<1f) {
-                int alpha=Math.round(sibling.getAlpha()*255);
-                canvas.saveLayerAlpha(0,0,sibling.getWidth(),sibling.getHeight(),alpha);
-            }
-            sibling.draw(canvas);
-            canvas.restoreToCount(save);
+        int index=g.indexOfChild(branch);
+        for(int i=0;i<g.getChildCount();i++){
+            View sibling=g.getChildAt(i);
+            if(sibling==branch||sibling.getVisibility()!=View.VISIBLE||sibling.getAlpha()<=0
+                ||sibling.getZ()>branch.getZ()||(sibling.getZ()==branch.getZ()&&i>=index))continue;
+            sibling.getLocationInWindow(xy);int x=xy[0]-ox,y=xy[1]-oy;
+            if(x>=width||y>=height||x+sibling.getWidth()<=0||y+sibling.getHeight()<=0)continue;
+            int saved=canvas.save();canvas.translate(x,y);
+            if(sibling.getAlpha()<1f)canvas.saveLayerAlpha(0,0,sibling.getWidth(),sibling.getHeight(),Math.round(sibling.getAlpha()*255));
+            sibling.draw(canvas);canvas.restoreToCount(saved);
         }
     }
-
-    private static final class GlassDrawable extends Drawable {
+    private static final class GlassOverlay extends Drawable {
         private final GlassController c;
-        private final RenderNode backdrop=new RenderNode("KrakenBackdrop");
-        private final RenderNode lens=new RenderNode("KrakenMessagesLens");
-        private final RuntimeShader shader=new RuntimeShader(GlassShader.CODE);
-        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF capsule=new RectF(),pill=new RectF();
+        private final RenderNode scene=new RenderNode("KrakenScene"),lens=new RenderNode("KrakenLens"),icons=new RenderNode("KrakenIcons");
+        private final RuntimeShader shader=new RuntimeShader(GlassShader.CODE),iconShader=new RuntimeShader(GlassShader.ICONS);
         private final Spring left=new Spring(),right=new Spring(),lift=new Spring();
-        private final float density;
-        private int width,height,pad;
+        private final RectF capsule=new RectF(),pill=new RectF(),tab=new RectF();
+        private boolean prepared,lastSaving;
+        private int ox,oy,w,h;
         private long lastFrame,lastCapture;
-        private boolean prepared,lastSaving,hasPill;
-        GlassDrawable(GlassController c) {
-            this.c=c; density=c.bar.getResources().getDisplayMetrics().density;
-        }
-        void release() {
-            backdrop.discardDisplayList(); lens.discardDisplayList();
-            prepared=false; lastFrame=lastCapture=0;
-            left.reset();right.reset();lift.reset();
-        }
-        void update() {
-            int w=c.bar.getWidth(), h=c.bar.getHeight();
-            if(w<=0||h<=0)return;
+        GlassOverlay(GlassController c){this.c=c;}
+        void release(){prepared=false;scene.discardDisplayList();lens.discardDisplayList();icons.discardDisplayList();}
+        void update(){
             long now=SystemClock.uptimeMillis();
-            boolean save=c.saving(), modeChanged=save!=lastSaving;
-            lastSaving=save;
-            float dt=lastFrame==0?0.016f:Math.min(0.032f,(now-lastFrame)/1000f);
-            lastFrame=now;
-            int p=Math.round(36*density);
-            boolean resized=w!=width||h!=height||p!=pad;
-            width=w;height=h;pad=p;
-            if(resized) {
-                backdrop.setPosition(0,0,w+2*p,h+2*p);
-                lens.setPosition(-p,-p,w+p,h+p);
-                prepared=false;
+            boolean save=c.saving(),changed=save!=lastSaving;lastSaving=save;
+            float dt=lastFrame==0?0.016f:Math.min(0.035f,(now-lastFrame)/1000f);lastFrame=now;
+            // Pad in absolute pixels; all shader coordinates are already local to this padded
+            // node. Set shader pad=0 and never give nodes negative positions.
+            int pad=Math.round(Math.max(40*c.density,c.bounds.height()*0.55f));
+            int x=(int)Math.floor(c.bounds.left)-pad,y=(int)Math.floor(c.bounds.top)-pad;
+            int width=(int)Math.ceil(c.bounds.right)-x+pad,height=(int)Math.ceil(c.bounds.bottom)-y+pad;
+            boolean moved=x!=ox||y!=oy||width!=w||height!=h;
+            ox=x;oy=y;w=width;h=height;
+            if(moved||!prepared){
+                scene.setPosition(0,0,w,h);lens.setPosition(0,0,w,h);icons.setPosition(0,0,w,h);
+                setBounds(ox-c.rootXY[0],oy-c.rootXY[1],ox-c.rootXY[0]+w,oy-c.rootXY[1]+h);
             }
-            float margin=12*density;
-            capsule.set(margin,3*density,w-margin,Math.max(0,h-c.bar.getPaddingBottom()-3*density));
-            if(capsule.width()<2||capsule.height()<2)return;
-            RectF tab=c.selectedRect();
-            hasPill=tab!=null;
-            boolean touching=!save&&(c.pressed||c.nativePressed(c.bar));
-            float liftTarget=touching?1:0;
-            if(save) lift.snap(0); else lift.step(liftTarget,20,dt);
+            capsule.set(c.bounds);capsule.offset(-ox,-oy);
+            float liftTarget=!save&&c.pressed?1:0;
+            if(save)lift.snap(0);else lift.step(liftTarget,20,dt);
             float l=Math.max(0,Math.min(1,lift.value));
             boolean moving=lift.moving(liftTarget);
-            if(hasPill) {
-                float slot=capsule.width()/c.tabCount();
-                float center=Float.isNaN(c.dragX)?tab.centerX():c.dragX;
-                center=Math.max(capsule.left+slot/2,Math.min(capsule.right-slot/2,center));
-                float targetL=center-slot/2+2*density,targetR=center+slot/2-2*density;
-                if(modeChanged) {left.velocity=right.velocity=0;}
-                left.step(targetL,touching?27:17,dt); right.step(targetR,touching?27:17,dt);
-                float inset=2*density*(1-l);
-                float expandX=(right.value-left.value)*0.25f*l;
-                float expandY=capsule.height()*0.38f*l;
-                pill.set(left.value+inset-expandX,capsule.top+inset-expandY,
-                         right.value-inset+expandX,capsule.bottom-inset+expandY);
+            View selected=c.selectedTab();
+            if(selected!=null){
+                c.rect(selected,tab);
+                float slot=tab.width();
+                float center=Float.isNaN(c.dragWindowX)?tab.centerX():c.dragWindowX;
+                center=Math.max(c.bounds.left+slot/2,Math.min(c.bounds.right-slot/2,center));
+                float inset=2*c.density*c.scale;
+                float targetL=center-slot/2+inset,targetR=center+slot/2-inset;
+                if(changed)left.velocity=right.velocity=0;
+                left.step(targetL,c.pressed?27:17,dt);right.step(targetR,c.pressed?27:17,dt);
+                float expandX=(right.value-left.value)*0.25f*l,expandY=c.bounds.height()*0.38f*l;
+                float restInset=inset*(1-l);
+                pill.set(left.value+restInset-expandX-ox,capsule.top+restInset-expandY,
+                         right.value-restInset+expandX-ox,capsule.bottom-restInset+expandY);
                 moving|=left.moving(targetL)||right.moving(targetR);
-            } else pill.setEmpty();
-            boolean capture=!prepared||resized||modeChanged||now-lastCapture>=(save?66:24);
-            if(capture) {
-                c.capture(backdrop,w,h,p);
-                Canvas canvas=lens.beginRecording(w+2*p,h+2*p);
-                try {canvas.drawRenderNode(backdrop);} finally {lens.endRecording();}
-                lastCapture=now;prepared=true;
+            }else pill.setEmpty();
+            boolean capture=!prepared||moved||changed||now-lastCapture>=(save?66:24);
+            if(capture){
+                Canvas sc=scene.beginRecording(w,h);
+                try{sc.drawColor(c.dark()?0xff171719:0xffeeeeef);c.drawBehind(sc,c.bar,ox,oy,w,h);}
+                finally{scene.endRecording();}
+                Canvas lc=lens.beginRecording(w,h);
+                try{lc.drawRenderNode(scene);}finally{lens.endRecording();}
+                lastCapture=now;
             }
             shader.setFloatUniform("bounds",capsule.left,capsule.top,capsule.right,capsule.bottom);
             shader.setFloatUniform("pill",pill.left,pill.top,pill.right,pill.bottom);
-            shader.setFloatUniform("dark",c.dark()?1f:0f);
-            shader.setFloatUniform("lift",l);
-            shader.setFloatUniform("pad",(float)p);
-            shader.setFloatUniform("frost",save?1f:0f);
+            shader.setFloatUniform("dark",c.dark()?1f:0f);shader.setFloatUniform("lift",l);
+            shader.setFloatUniform("pad",0f);shader.setFloatUniform("frost",save?1f:0f);
             shader.setFloatUniform("chromatic",KrakenSettings.chromatic()?1f:0f);
-            RenderEffect effect=RenderEffect.createRuntimeShaderEffect(shader,"scene");
-            RenderEffect blur=RenderEffect.createBlurEffect(save?5f:2f,save?5f:2f,android.graphics.Shader.TileMode.CLAMP);
-            lens.setRenderEffect(RenderEffect.createChainEffect(effect,blur));
-            if(hasPill&&!save) c.refractIcons(pill,l); else c.clearIcons();
-            if(moving)c.bar.postInvalidateOnAnimation();else if(capture)c.bar.invalidate();
+            RenderEffect refr=RenderEffect.createRuntimeShaderEffect(shader,"scene");
+            RenderEffect blur=RenderEffect.createBlurEffect(save?5f:2f,save?5f:2f,Shader.TileMode.CLAMP);
+            lens.setRenderEffect(RenderEffect.createChainEffect(refr,blur));
+            // Capture foreground independently: original icons, labels, avatar, notification dots.
+            ViewGroup tabs=c.tabs();
+            tabs.getLocationInWindow(c.xy);
+            Canvas ic=icons.beginRecording(w,h);
+            try{
+                ic.translate(c.xy[0]-ox,c.xy[1]-oy);
+                ic.scale(c.bar.getScaleX(),c.bar.getScaleY());
+                tabs.draw(ic);
+            }finally{icons.endRecording();}
+            if(!save&&l>0.002f&&!pill.isEmpty()){
+                iconShader.setFloatUniform("pill",pill.left,pill.top,pill.right,pill.bottom);
+                iconShader.setFloatUniform("lift",l);iconShader.setFloatUniform("pad",0f);
+                iconShader.setFloatUniform("chromatic",KrakenSettings.chromatic()?1f:0f);
+                icons.setRenderEffect(RenderEffect.createRuntimeShaderEffect(iconShader,"scene"));
+            }else icons.setRenderEffect(null);
+            prepared=true;
+            if(moving)c.bar.postInvalidateOnAnimation();
+            if(moving||capture)invalidateSelf();
         }
-        @Override public void draw(Canvas canvas) {
-            if(c.failed||!prepared||!canvas.isHardwareAccelerated()) {
-                paint.setColor(c.dark()?0xff202023:0xffeeeeef);
-                canvas.drawRoundRect(capsule,capsule.height()/2,capsule.height()/2,paint); return;
-            }
-            try {canvas.drawRenderNode(lens);} catch(RuntimeException|LinkageError e){c.fail(e);}
+        @Override public void draw(Canvas canvas){
+            if(!prepared||!canvas.isHardwareAccelerated())return;
+            int saved=canvas.save();
+            try{
+                canvas.translate(getBounds().left,getBounds().top);
+                canvas.drawRenderNode(lens);canvas.drawRenderNode(icons);
+            }catch(RuntimeException|LinkageError e){c.fail(e);}
+            finally{canvas.restoreToCount(saved);}
         }
-        @Override public void setAlpha(int alpha) {}
-        @Override public void setColorFilter(ColorFilter filter) {}
+        @Override public void setAlpha(int a){}
+        @Override public void setColorFilter(ColorFilter f){}
         @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
     }
     private static final class Spring {
         float value=Float.NaN,velocity;
-        void reset(){value=Float.NaN;velocity=0;}
-        void snap(float target){value=target;velocity=0;}
-        boolean moving(float target){return Math.abs(value-target)>0.01f||Math.abs(velocity)>0.05f;}
-        void step(float target,float omega,float dt) {
-            if(Float.isNaN(value)){snap(target);return;}
-            float delta=value-target,temp=velocity+omega*delta;
-            float decay=(float)Math.exp(-omega*dt);
-            value=target+(delta+temp*dt)*decay;
-            velocity=(velocity-omega*temp*dt)*decay;
-            if(!moving(target))snap(target);
+        void snap(float t){value=t;velocity=0;}
+        boolean moving(float t){return Math.abs(value-t)>0.01f||Math.abs(velocity)>0.05f;}
+        void step(float t,float omega,float dt){
+            if(Float.isNaN(value)){snap(t);return;}
+            float delta=value-t,temp=velocity+omega*delta,decay=(float)Math.exp(-omega*dt);
+            value=t+(delta+temp*dt)*decay;velocity=(velocity-omega*temp*dt)*decay;
+            if(!moving(t))snap(t);
         }
     }
 }
