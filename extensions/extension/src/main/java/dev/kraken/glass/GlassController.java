@@ -3,6 +3,7 @@ package dev.kraken.glass;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
+import android.graphics.Matrix;
 import android.graphics.ColorFilter;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
@@ -38,6 +39,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     private final int[] xy=new int[2],rootXY=new int[2];
     private final Rect visible=new Rect();
     private final RectF bounds=new RectF(),tabUnion=new RectF(),tmp=new RectF();
+    private final Matrix viewMatrix=new Matrix();
+    private final float[] matrixOrigin=new float[2];
     private ViewTreeObserver observer;
     private WeakReference<View> selected=new WeakReference<>(null);
     private GlassOverlay glass;
@@ -51,9 +54,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     private View root;
     private boolean active,failed,pressed,logged;
     private float dragWindowX=Float.NaN,baseScaleX,baseScaleY,baseY,baseAlpha,appliedY,scale=1;
-    private int lastDragTab=-1,downTab=-1;
-    private float downX,downY;
-    private boolean dragging,cancelling;
+    private int lastDragTab=-1;
+    private boolean dragging;
     private static final float NATIVE_ALPHA=0.001f;
 
     static void attach(View bar) {
@@ -83,49 +85,10 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     }
     static boolean touch(View bar,MotionEvent event) {
         GlassController c=get(bar);
-        if(c==null||!c.active||!KrakenSettings.enabled()||c.cancelling)return false;
-        boolean consume=false;
-        switch(event.getActionMasked()){
-            case MotionEvent.ACTION_DOWN:
-                c.pressed=true;c.dragging=false;c.dragWindowX=Float.NaN;c.downX=event.getRawX();c.downY=event.getRawY();
-                c.downTab=c.nearestTab(c.downX);c.lastDragTab=c.downTab;c.dragWindowX=Float.NaN;
-                break;
-            case MotionEvent.ACTION_MOVE:
-                if(c.pressed){
-                    float x=event.getRawX(),dx=Math.abs(x-c.downX),dy=Math.abs(event.getRawY()-c.downY);
-                    if(!c.dragging&&KrakenSettings.slide()&&dx>android.view.ViewConfiguration.get(bar.getContext()).getScaledTouchSlop()&&dx>dy*1.2f){
-                        // Let YouTube cancel its original down event before Kraken takes the drag.
-                        MotionEvent cancel=MotionEvent.obtain(event);cancel.setAction(MotionEvent.ACTION_CANCEL);
-                        c.cancelling=true;try{bar.dispatchTouchEvent(cancel);}finally{c.cancelling=false;cancel.recycle();}
-                        c.dragging=true;
-                    }
-                    if(c.dragging){
-                        consume=true;c.dragWindowX=x;
-                        int tab=c.nearestTab(x);
-                        if(tab!=c.lastDragTab&&tab>=0){c.lastDragTab=tab;if(!c.saving())bar.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);}
-                    }
-                }
-                break;
-            case MotionEvent.ACTION_UP:
-                consume=c.dragging;
-                if(c.dragging){
-                    int index=c.nearestTab(event.getRawX());ViewGroup tabs=c.tabs();
-                    if(tabs!=null&&index>=0&&index<tabs.getChildCount()){
-                        View target=tabs.getChildAt(index);
-                        if(target.isEnabled()&&target.isShown()){
-                            c.dragWindowX=event.getRawX();
-                            c.chooseTab(index);
-                            bar.postDelayed(()->{if(!c.pressed){c.dragWindowX=Float.NaN;bar.postInvalidateOnAnimation();}},160);
-                        }
-                    }
-                }
-                c.pressed=false;c.dragging=false;if(!consume)c.dragWindowX=Float.NaN;c.lastDragTab=-1;break;
-            case MotionEvent.ACTION_CANCEL:
-                consume=c.dragging;c.pressed=false;c.dragging=false;c.dragWindowX=Float.NaN;c.lastDragTab=-1;break;
-            default:consume=c.dragging;
-        }
-        bar.postInvalidateOnAnimation();
-        return consume;
+        if(c==null||!c.active||!KrakenSettings.enabled())return false;
+        // The same hit-test and gesture state is used by the decor shield and the native
+        // dispatch entry point. Do not synthesize a second PivotBar gesture with false raw coordinates.
+        return c.shieldTouch(event);
     }
     private void ensureShield(){
         if(shield!=null&&shield.getParent()==root)return;
@@ -158,25 +121,29 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         if(group==null||index<0||index>=group.getChildCount())return;
         View target=group.getChildAt(index);
         if(!target.isEnabled()||!target.isShown())return;
-        // Replay the native PivotBar touch path after releasing our gesture. This preserves
-        // YouTube/Morphe listeners and handles tabs whose direct performClick is not enough.
+        // Latte.u(View,int,boolean) installs a real navigation OnClickListener on
+        // each direct tab. Invoke it directly, bypassing PivotBar's raw-coordinate gesture detector.
         bar.post(()->{
-            if(!target.isShown()||!target.isEnabled())return;
-            rect(target,tmp);float cx=tmp.centerX(),cy=tmp.centerY();
-            bar.getLocationInWindow(xy);
-            float x=(cx-xy[0])/Math.max(0.01f,bar.getScaleX());
-            float y=(cy-xy[1])/Math.max(0.01f,bar.getScaleY());
-            long now=SystemClock.uptimeMillis();
-            MotionEvent down=MotionEvent.obtain(now,now,MotionEvent.ACTION_DOWN,x,y,0);
-            MotionEvent up=MotionEvent.obtain(now,now+1,MotionEvent.ACTION_UP,x,y,0);
-            boolean accepted=false;
-            cancelling=true;
-            try{accepted=bar.dispatchTouchEvent(down);if(accepted)bar.dispatchTouchEvent(up);}
-            catch(RuntimeException e){Log.w("KrakenGlass","Native tab tap failed",e);}
-            finally{cancelling=false;down.recycle();up.recycle();}
-            if(!accepted&&target.isClickable())target.performClick();
-            Log.d("KrakenGlass","Native tab "+index+" touch accepted="+accepted);
+            if(!target.isShown()||!target.isEnabled()||target.getParent()!=group)return;
+            boolean clicked;
+            try{clicked=target.callOnClick();}catch(RuntimeException e){Log.w("KrakenGlass","Tab listener failed",e);return;}
+            if(!clicked)clicked=clickDescendant(target);
+            if(!clicked){
+                // Fall back to the native tab's accessibility action only if no listener exists.
+                clicked=target.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK,null);
+            }
+            Log.i("KrakenGlass","Tab "+index+" native listener invoked="+clicked+" id="+target.getId());
+            if(clicked){if(glass!=null)glass.foregroundDirty=true;bar.postInvalidateOnAnimation();}
         });
+    }
+    private static boolean clickDescendant(View view){
+        if(!(view instanceof ViewGroup))return false;
+        ViewGroup g=(ViewGroup)view;
+        for(int i=0;i<g.getChildCount();i++){
+            View child=g.getChildAt(i);
+            if(child.isShown()&&child.isEnabled()&&(child.callOnClick()||clickDescendant(child)))return true;
+        }
+        return false;
     }
     private boolean shieldTouch(MotionEvent event){
         if(root==null)return false;
@@ -190,6 +157,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             pressed=true;dragging=false;dragWindowX=Float.NaN;
             shieldMoved=false;shieldMultiTouch=false;shieldDownX=x;shieldDownY=y;
             shieldDownTab=nearestTab(x);lastDragTab=shieldDownTab;
+            // A press starts the lens over the touched tab immediately; only UP navigates.
+            if(shieldDownTab>=0){View t=tabs().getChildAt(shieldDownTab);rect(t,tmp);dragWindowX=tmp.centerX();}
             bar.postInvalidateOnAnimation();return true;
         }
         if(!shieldOwned)return false;
@@ -201,7 +170,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                     float dx=Math.abs(x-shieldDownX),dy=Math.abs(y-shieldDownY);
                     int slop=android.view.ViewConfiguration.get(bar.getContext()).getScaledTouchSlop();
                     if(dx>slop||dy>slop)shieldMoved=true;
-                    if(!dragging&&KrakenSettings.slide()&&dx>slop&&dx>dy*1.2f)dragging=true;
+                    if(!dragging&&KrakenSettings.slide()&&dx>slop&&dx>dy)dragging=true;
                     if(dragging){
                         dragWindowX=x;int index=nearestTab(x);
                         if(index>=0&&index!=lastDragTab){lastDragTab=index;if(!saving())bar.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);}
@@ -210,7 +179,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 break;
             case MotionEvent.ACTION_UP:
                 if(!shieldMultiTouch){
-                    if(dragging&&y>=bounds.top-24*density&&y<=bounds.bottom+24*density){
+                    if(dragging&&y>=bounds.top-48*density&&y<=bounds.bottom+48*density){
                         dragWindowX=x;chooseTab(nearestTab(x));
                         bar.postDelayed(()->{if(!pressed){dragWindowX=Float.NaN;bar.postInvalidateOnAnimation();}},160);
                     }else if(!shieldMoved&&hitGlass(x,y)){chooseTab(shieldDownTab);dragWindowX=Float.NaN;}
@@ -228,7 +197,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         TouchShield(Context context,GlassController controller){
             super(context);this.controller=controller;
             setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            setFocusable(false);setClickable(false);setWillNotDraw(true);
+            setFocusable(false);setClickable(true);setWillNotDraw(true);
         }
         @Override public boolean onTouchEvent(MotionEvent event){
             return controller.shieldTouch(event);
@@ -260,8 +229,17 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         return bar.getGlobalVisibleRect(visible)&&visible.width()>0&&visible.height()>0;
     }
     private void rect(View v,RectF out){
+        matrixInWindow(v,viewMatrix);
+        out.set(0,0,v.getWidth(),v.getHeight());
+        viewMatrix.mapRect(out);
+    }
+    private void matrixInWindow(View v,Matrix matrix){
+        matrix.reset();v.transformMatrixToGlobal(matrix);
+        // Android's global matrix uses root-view coordinates; compare its origin to the
+        // platform window location to retain translation while preserving full ancestor scaling.
+        matrixOrigin[0]=matrixOrigin[1]=0;matrix.mapPoints(matrixOrigin);
         v.getLocationInWindow(xy);
-        out.set(xy[0],xy[1],xy[0]+v.getWidth()*bar.getScaleX(),xy[1]+v.getHeight()*bar.getScaleY());
+        matrix.postTranslate(xy[0]-matrixOrigin[0],xy[1]-matrixOrigin[1]);
     }
     private boolean measureTabs(){
         ViewGroup t=tabs();if(t==null)return false;
@@ -277,7 +255,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         ViewGroup t=tabs();if(t==null)return -1;
         int best=-1;float distance=Float.MAX_VALUE;
         for(int i=0;i<t.getChildCount();i++){
-            View v=t.getChildAt(i);if(v.getVisibility()!=View.VISIBLE||v.getWidth()==0)continue;
+            View v=t.getChildAt(i);if(v.getVisibility()!=View.VISIBLE||v.getWidth()==0||!v.isEnabled())continue;
             rect(v,tmp);float d=Math.abs(x-tmp.centerX());
             if(d<distance){distance=d;best=i;}
         }
@@ -394,9 +372,10 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         private final RenderNode scene=new RenderNode("KrakenScene"),lens=new RenderNode("KrakenLens"),icons=new RenderNode("KrakenIcons");
         private final RuntimeShader shader=new RuntimeShader(GlassShader.CODE),iconShader=new RuntimeShader(GlassShader.ICONS),glowShader=new RuntimeShader(GlassShader.GLOW);
         private RenderEffect glowEffect;private float lastHalo=-1;
-        private final Spring left=new Spring(),right=new Spring(),lift=new Spring();
+        private final Spring left=new Spring(),right=new Spring(),lift=new Spring(),stretch=new Spring();
+        private float lastCenter=Float.NaN;
         private final RectF capsule=new RectF(),pill=new RectF(),tab=new RectF();
-        private boolean prepared,lastSaving,foregroundDirty=true;
+        private boolean prepared,lastSaving,foregroundDirty=true,wasMoving;
         private long lastForeground;
         private RenderEffect blurEffect;
         private float lastBlur=-1;
@@ -408,7 +387,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         void update(){
             long now=SystemClock.uptimeMillis();
             boolean save=c.saving(),changed=save!=lastSaving;lastSaving=save;
-            float dt=lastFrame==0?0.016f:Math.min(0.075f,(now-lastFrame)/1000f);lastFrame=now;
+            float dt=lastFrame==0?0.016f:Math.max(0.001f,Math.min(0.05f,(now-lastFrame)/1000f));lastFrame=now;
             // Pad in absolute pixels; all shader coordinates are already local to this padded
             // node. Set shader pad=0 and never give nodes negative positions.
             int pad=Math.round(Math.max(40*c.density,c.bounds.height()*0.55f));
@@ -421,8 +400,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 setBounds(ox-c.rootXY[0],oy-c.rootXY[1],ox-c.rootXY[0]+w,oy-c.rootXY[1]+h);
             }
             capsule.set(c.bounds);capsule.offset(-ox,-oy);
-            float liftTarget=!save&&(c.dragging||c.pressed)?1:0;
-            if(save)lift.snap(0);else lift.step(liftTarget,20,dt);
+            float liftTarget=!save&&(c.dragging||c.pressed||(!Float.isNaN(left.value)&&Math.abs(left.velocity)+Math.abs(right.velocity)>20*c.density))?1:0;
+            if(save)lift.snap(0);else lift.step(liftTarget,20,dt,0.82f);
             float l=Math.max(0,Math.min(1,lift.value));
             boolean moving=lift.moving(liftTarget);
             View selected=c.selectedTab();
@@ -432,18 +411,34 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 float center=Float.isNaN(c.dragWindowX)?tab.centerX():c.dragWindowX;
                 float innerPadding=4*c.density*c.scale;
                 float pillHeight=Math.min(c.bounds.height()-2*innerPadding,tab.height()+8*c.density*c.scale);
-                float pillWidth=Math.min(c.bounds.width()-2*innerPadding,Math.max(slot*1.27f,pillHeight*1.55f));
-                center=Math.max(c.bounds.left+pillWidth/2,Math.min(c.bounds.right-pillWidth/2,center));
+                float pillWidth=Math.min(c.bounds.width()-2*innerPadding,Math.max(slot*1.18f,pillHeight*1.40f));
+                float minX=c.rootXY[0]+2*c.density,maxX=c.rootXY[0]+c.root.getWidth()-2*c.density;
+                // Keep selected glyph and capsule on the same axis. At the outer tabs reduce
+                // the width symmetrically if necessary rather than moving the capsule center.
+                if(Float.isNaN(c.dragWindowX))pillWidth=Math.min(pillWidth,2*Math.min(center-minX,maxX-center));
+                else center=Math.max(minX+pillWidth/2,Math.min(maxX-pillWidth/2,center));
                 float targetL=center-pillWidth/2,targetR=center+pillWidth/2;
-                if(changed)left.velocity=right.velocity=0;
-                left.step(targetL,c.dragging?32:26,dt);right.step(targetR,c.dragging?32:26,dt);
-                float expandX=(right.value-left.value)*0.25f*l,expandY=pillHeight*0.38f*l;
+                if(changed){left.velocity=right.velocity=0;stretch.snap(0);}
+                float delta=Float.isNaN(lastCenter)?0:center-lastCenter;
+                lastCenter=center;
+                if(!save&&Math.abs(delta)>0.5f)stretch.velocity+=Math.min(120,Math.abs(delta)/Math.max(1,c.density))*0.18f;
+                if(save)stretch.snap(0);else stretch.step(0,17,dt,0.72f);
+                float omega=c.pressed?27:17;
+                float direction=targetL-(Float.isNaN(left.value)?targetL:left.value);
+                // Leading edge follows faster; trailing edge catches up with a gentle rebound.
+                left.step(targetL,omega*(save?1:direction<0?1.14f:0.90f),dt,save?1:0.82f);
+                right.step(targetR,omega*(save?1:direction>0?1.14f:0.90f),dt,save?1:0.82f);
+                float widthBoost=Math.max(0,Math.min(0.18f,stretch.value));
+                float middle=(left.value+right.value)/2;
+                float half=Math.max(pillHeight*0.55f,(right.value-left.value)/2);
+                float expandX=half*2*(0.25f*l+widthBoost),expandY=pillHeight*0.38f*l;
                 float cy=capsule.centerY();
-                float minX=c.rootXY[0]+2*c.density-ox,maxX=c.rootXY[0]+c.root.getWidth()-2*c.density-ox;
-                pill.set(Math.max(minX,left.value-expandX-ox),cy-pillHeight/2-expandY,
-                         Math.min(maxX,right.value+expandX-ox),cy+pillHeight/2+expandY);
+                pill.set(Math.max(minX,middle-half-expandX)-ox,cy-pillHeight/2-expandY,
+                         Math.min(maxX,middle+half+expandX)-ox,cy+pillHeight/2+expandY);
+                moving|=stretch.moving(0);
                 moving|=left.moving(targetL)||right.moving(targetR);
             }else pill.setEmpty();
+            boolean settled=wasMoving&&!moving;wasMoving=moving;
             boolean capture=!prepared||moved||changed||now-lastCapture>=(save?110:(moving||c.pressed?110:42));
             if(capture){
                 Canvas sc=scene.beginRecording(w,h);
@@ -456,7 +451,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             long cfg=KrakenSettings.strength()+1000L*KrakenSettings.rounding()+1000000L*KrakenSettings.blurAmount()
                 +(KrakenSettings.chromatic()?100000000L:0)+(KrakenSettings.blur()?200000000L:0)+(KrakenSettings.glow()?400000000L:0)+(save?800000000L:0);
             boolean configChanged=cfg!=lastConfig;lastConfig=cfg;
-            if(!prepared||moved||moving||configChanged||capture||foregroundDirty){
+            if(!prepared||moved||moving||settled||configChanged||capture||foregroundDirty){
             shader.setFloatUniform("bounds",capsule.left,capsule.top,capsule.right,capsule.bottom);
             shader.setFloatUniform("pill",pill.left,pill.top,pill.right,pill.bottom);
             shader.setFloatUniform("dark",c.dark()?1f:0f);shader.setFloatUniform("lift",l);
@@ -473,16 +468,24 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             // Reuse the native foreground recording while the optical spring is moving.
             boolean redrawIcons=!prepared||moved||foregroundDirty||now-lastForeground>=(moving?66:42);
             if(redrawIcons){
-                ViewGroup tabs=c.tabs();tabs.getLocationInWindow(c.xy);
+                ViewGroup tabs=c.tabs();
                 Canvas ic=icons.beginRecording(w,h);
-                try{ic.translate(c.xy[0]-ox,c.xy[1]-oy);ic.scale(c.bar.getScaleX(),c.bar.getScaleY());tabs.draw(ic);}
+                try{
+                    for(int i=0;i<tabs.getChildCount();i++){
+                        View child=tabs.getChildAt(i);
+                        if(child.getVisibility()!=View.VISIBLE||child.getWidth()==0)continue;
+                        c.matrixInWindow(child,c.viewMatrix);
+                        int count=ic.save();ic.translate(-ox,-oy);ic.concat(c.viewMatrix);
+                        child.draw(ic);ic.restoreToCount(count);
+                    }
+                }
                 finally{icons.endRecording();}
                 foregroundDirty=false;lastForeground=now;
             }
-            if(!prepared||moved||moving||configChanged||redrawIcons){
+            if(!prepared||moved||moving||settled||configChanged||redrawIcons){
                 RenderEffect glow=null,warp=null;
                 if(KrakenSettings.glow()){
-                    float halo=Math.max(1f,c.density*1.15f);
+                    float halo=Math.max(1f,c.density*0.85f);
                     if(glowEffect==null||halo!=lastHalo){
                         glowShader.setFloatUniform("halo",halo);
                         glowEffect=RenderEffect.createRuntimeShaderEffect(glowShader,"scene");lastHalo=halo;
@@ -503,7 +506,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             }
             prepared=true;
             if(moving)c.bar.postInvalidateOnAnimation();
-            if(moving||capture||redrawIcons||configChanged)invalidateSelf();
+            if(moving||settled||capture||redrawIcons||configChanged)invalidateSelf();
         }
         @Override public void draw(Canvas canvas){
             if(!prepared||!canvas.isHardwareAccelerated())return;
@@ -522,10 +525,18 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         float value=Float.NaN,velocity;
         void snap(float t){value=t;velocity=0;}
         boolean moving(float t){return Math.abs(value-t)>0.01f||Math.abs(velocity)>0.05f;}
-        void step(float t,float omega,float dt){
+        void step(float t,float omega,float dt,float damping){
             if(Float.isNaN(value)){snap(t);return;}
-            float delta=value-t,temp=velocity+omega*delta,decay=(float)Math.exp(-omega*dt);
-            value=t+(delta+temp*dt)*decay;velocity=(velocity-omega*temp*dt)*decay;
+            float delta=value-t;
+            if(damping>=0.999f){
+                float temp=velocity+omega*delta,decay=(float)Math.exp(-omega*dt);
+                value=t+(delta+temp*dt)*decay;velocity=(velocity-omega*temp*dt)*decay;
+            }else{
+                double decay=omega*damping, wd=omega*Math.sqrt(1-damping*damping);
+                double a=delta,b=(velocity+decay*delta)/wd, sn=Math.sin(wd*dt),cs=Math.cos(wd*dt), exp=Math.exp(-decay*dt);
+                value=t+(float)(exp*(a*cs+b*sn));
+                velocity=(float)(exp*((-a*wd*sn+b*wd*cs)-decay*(a*cs+b*sn)));
+            }
             if(!moving(t))snap(t);
         }
     }
