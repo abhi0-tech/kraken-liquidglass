@@ -94,6 +94,16 @@ val liquidGlassPatch = patch(
             """
         )
 
+        // Native Shorts view creation confirmed in the clean and patched 21.35.448 APKs.
+        val shortsViewCreated = mutableClassDefBy("Lmfc;").methods.firstOrNull {
+            it.name == "jh" && it.parameterTypes.map { p -> p.toString() } ==
+                listOf("Landroid/view/View;", "Landroid/os/Bundle;") && it.returnType == "V" && it.implementation != null
+        }
+        shortsViewCreated?.addInstructionsAtControlFlowLabel(
+            0,
+            "invoke-static/range {p1 .. p1}, $BRIDGE->shortsRoot(Landroid/view/View;)V"
+        )
+
         // Native bottom UI height publisher verified in the supplied original APK.
         // Reserve room only for PIVOT_BAR, never for the mini-player's own height.
         val publisher = mutableClassDefBy("Latej;").methods.firstOrNull {

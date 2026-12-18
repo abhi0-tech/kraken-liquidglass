@@ -1,4 +1,4 @@
-# Kraken Liquid Glass — v0.3.1 source
+# Kraken Liquid Glass — v0.3.2 source
 
 Standalone design patch for use alongside the official patch source in Morphe Manager.
 Not affiliated with the Morphe project.
@@ -11,13 +11,15 @@ Not affiliated with the Morphe project.
 
 ## Implementation
 - Own unique extension namespace, no dependency on Morphe runtime classes.
-- Hooks all native PivotBar constructor returns by exact class, with selection and touch-dispatch hooks. The optional drag gesture consumes its own motion sequence; regular native taps remain unchanged. Native bottom-UI publisher reserves extra room for the floating bar. A transparent decor input view claims only gestures beginning within the actual rounded glass capsule or animated pill; outside touches continue normally. The vertical padding is 9 dp per side before scaling and the selection fills nearly the full tab slot.
+- Hooks all native PivotBar constructor returns by exact class, with selection and touch-dispatch hooks. The optional drag gesture consumes its own motion sequence; regular native taps remain unchanged. Native bottom-UI publisher reserves extra room for the floating bar. A transparent decor input view claims only gestures beginning within the actual rounded glass capsule or animated pill; outside touches continue normally. The vertical padding is 9 dp per side before scaling and the selection uses a wider aspect ratio than its tab slot without moving native hit targets.
 - APK inspection confirmed PivotBar extends HorizontalScrollView and hosts a LinearLayout of native buttons. v0.2.1 records intersecting lower-z native siblings in absolute window coordinates, with a padded RenderNode and zero-offset shader coordinates. A decor overlay composites the Messages V19.5 lens and independently recorded native tab foreground to avoid scroll-view clipping.
 - Full mode: 2 physical-pixel blur, optional channel dispersion, rim illumination, spring slide and press lift/expansion.
 - Android system power saver: 5 physical-pixel blur, no refraction, dispersion, lift or expansion; fixed resting-size pill slides horizontally.
 - Does not intentionally sample protected video surfaces; SurfaceView pixels and layers that are not behind the bar are not available.
 - Older Android, unsupported nav rails and renderer errors fall back to stock.
 - Morphe settings → Kraken Liquid Glass opens a dedicated preference screen with master switch (off by default), slide-to-select, icon contrast glow, chromatic aberration, size, width, bottom clearance, corner rounding, refraction strength and optional blur (off by default).
+
+- v0.3.2 directly registers the Shorts fragment root and adds bottom clearance, shifts the docked mini-player above the capsule and lifted selector, replays native touch for slide selection, and insets the settings dialog below system bars. Contrast glow is composited before the icon refraction pass.
 
 ## Build locally
 Install JDK 21 (as used by the template), Android SDK using the currently required compile platform from the Morphe Gradle plugin, and set ANDROID_HOME. Internet access to Gradle, Gradle Plugin Portal, Google and Maven Central is required.
@@ -47,7 +49,7 @@ GitHub Actions compiles the MPP and uploads a test artifact. v0.1.0 compiled but
 - The native drawable can be replaced at runtime by the app or an official patch. Existing Morphe Glass navigation must be off; its internal layout cooperation is not yet implemented.
 - Capture order approximates native drawing order from child order and Z; custom child order, transformations and clipping may need adaptation.
 - The renderer attempts region-constrained hardware drawing but does not guarantee video content, perfect frame synchronization or zero jank. RenderEffect wrappers are recreated when uniforms update, and need profiling.
-- Slide-to-select cancels the original touch after horizontal slop, tracks the nearest real native tab, and invokes its native click listener on release. Verify no duplicate or accidental navigation, including create and hidden/reordered tabs.
+- Slide-to-select cancels the original touch after horizontal slop, tracks the nearest real native tab, and replays the native tap path on release. Verify no duplicate or accidental navigation, including create and hidden/reordered tabs.
 - Runtime settings and the Messages V19.5 shader port are implemented but require on-device verification. The native five-tab geometry is scaled rather than identical to the Messages tab layout. The rendering overlay leaves the original bar nearly transparent but interactive; verify accessibility, overlay ordering, rotation, mini-player, and keyboard behavior on-device.
 
 ## Upstream references

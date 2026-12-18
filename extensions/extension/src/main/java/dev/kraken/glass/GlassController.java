@@ -42,6 +42,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     private WeakReference<View> selected=new WeakReference<>(null);
     private GlassOverlay glass;
     private TouchShield shield;
+    private final PlayerClearance clearance=new PlayerClearance();
     private final int[] rootScreenXY=new int[2];
     private boolean shieldOwned,shieldMoved,shieldMultiTouch;
     private float shieldDownX,shieldDownY;
@@ -111,9 +112,9 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                     int index=c.nearestTab(event.getRawX());ViewGroup tabs=c.tabs();
                     if(tabs!=null&&index>=0&&index<tabs.getChildCount()){
                         View target=tabs.getChildAt(index);
-                        if(target.isEnabled()&&target.isClickable()&&target.isShown()){
+                        if(target.isEnabled()&&target.isShown()){
                             c.dragWindowX=event.getRawX();
-                            target.post(target::performClick);
+                            c.chooseTab(index);
                             bar.postDelayed(()->{if(!c.pressed){c.dragWindowX=Float.NaN;bar.postInvalidateOnAnimation();}},160);
                         }
                     }
@@ -156,9 +157,26 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         ViewGroup group=tabs();
         if(group==null||index<0||index>=group.getChildCount())return;
         View target=group.getChildAt(index);
-        if(target.isEnabled()&&target.isClickable()&&target.isShown()){
-            target.post(()->{if(target.isShown()&&target.isEnabled())target.performClick();});
-        }
+        if(!target.isEnabled()||!target.isShown())return;
+        // Replay the native PivotBar touch path after releasing our gesture. This preserves
+        // YouTube/Morphe listeners and handles tabs whose direct performClick is not enough.
+        bar.post(()->{
+            if(!target.isShown()||!target.isEnabled())return;
+            rect(target,tmp);float cx=tmp.centerX(),cy=tmp.centerY();
+            bar.getLocationInWindow(xy);
+            float x=(cx-xy[0])/Math.max(0.01f,bar.getScaleX());
+            float y=(cy-xy[1])/Math.max(0.01f,bar.getScaleY());
+            long now=SystemClock.uptimeMillis();
+            MotionEvent down=MotionEvent.obtain(now,now,MotionEvent.ACTION_DOWN,x,y,0);
+            MotionEvent up=MotionEvent.obtain(now,now+1,MotionEvent.ACTION_UP,x,y,0);
+            boolean accepted=false;
+            cancelling=true;
+            try{accepted=bar.dispatchTouchEvent(down);if(accepted)bar.dispatchTouchEvent(up);}
+            catch(RuntimeException e){Log.w("KrakenGlass","Native tab tap failed",e);}
+            finally{cancelling=false;down.recycle();up.recycle();}
+            if(!accepted&&target.isClickable())target.performClick();
+            Log.d("KrakenGlass","Native tab "+index+" touch accepted="+accepted);
+        });
     }
     private boolean shieldTouch(MotionEvent event){
         if(root==null)return false;
@@ -276,6 +294,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         return null;
     }
     private void restore(){
+        clearance.restore();
         removeShield();
         if(glass!=null){
             if(root!=null)root.getOverlay().remove(glass);
@@ -333,6 +352,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(glass==null){glass=new GlassOverlay(this);root.getOverlay().add(glass);}
             ensureShield();
             glass.update();
+            clearance.apply(root,bar,bounds,density,glass.pill.isEmpty()?bounds.top:glass.oy+glass.pill.top);
             // Preserve native accessibility/input and layout; draw actual native children on the
             // optical layer. A non-zero alpha avoids marking the interactive views invisible.
             if(glass.prepared&&bar.getAlpha()!=NATIVE_ALPHA)bar.setAlpha(NATIVE_ALPHA);
@@ -372,7 +392,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     private static final class GlassOverlay extends Drawable {
         private final GlassController c;
         private final RenderNode scene=new RenderNode("KrakenScene"),lens=new RenderNode("KrakenLens"),icons=new RenderNode("KrakenIcons");
-        private final RuntimeShader shader=new RuntimeShader(GlassShader.CODE),iconShader=new RuntimeShader(GlassShader.ICONS);
+        private final RuntimeShader shader=new RuntimeShader(GlassShader.CODE),iconShader=new RuntimeShader(GlassShader.ICONS),glowShader=new RuntimeShader(GlassShader.GLOW);
+        private RenderEffect glowEffect;private float lastHalo=-1;
         private final Spring left=new Spring(),right=new Spring(),lift=new Spring();
         private final RectF capsule=new RectF(),pill=new RectF(),tab=new RectF();
         private boolean prepared,lastSaving,foregroundDirty=true;
@@ -409,15 +430,18 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 c.rect(selected,tab);
                 float slot=tab.width();
                 float center=Float.isNaN(c.dragWindowX)?tab.centerX():c.dragWindowX;
-                center=Math.max(c.bounds.left+slot/2,Math.min(c.bounds.right-slot/2,center));
-                float sideInset=0.5f*c.density*c.scale;
-                float targetL=Math.max(c.bounds.left+sideInset,center-slot/2),targetR=Math.min(c.bounds.right-sideInset,center+slot/2);
+                float innerPadding=4*c.density*c.scale;
+                float pillHeight=Math.min(c.bounds.height()-2*innerPadding,tab.height()+8*c.density*c.scale);
+                float pillWidth=Math.min(c.bounds.width()-2*innerPadding,Math.max(slot*1.27f,pillHeight*1.55f));
+                center=Math.max(c.bounds.left+pillWidth/2,Math.min(c.bounds.right-pillWidth/2,center));
+                float targetL=center-pillWidth/2,targetR=center+pillWidth/2;
                 if(changed)left.velocity=right.velocity=0;
                 left.step(targetL,c.dragging?32:26,dt);right.step(targetR,c.dragging?32:26,dt);
-                float expandX=(right.value-left.value)*0.15f*l,expandY=c.bounds.height()*0.28f*l;
-                float verticalInset=1.5f*c.density*c.scale*(1-l);
-                pill.set(left.value-expandX-ox,capsule.top+verticalInset-expandY,
-                         right.value+expandX-ox,capsule.bottom-verticalInset+expandY);
+                float expandX=(right.value-left.value)*0.25f*l,expandY=pillHeight*0.38f*l;
+                float cy=capsule.centerY();
+                float minX=c.rootXY[0]+2*c.density-ox,maxX=c.rootXY[0]+c.root.getWidth()-2*c.density-ox;
+                pill.set(Math.max(minX,left.value-expandX-ox),cy-pillHeight/2-expandY,
+                         Math.min(maxX,right.value+expandX-ox),cy+pillHeight/2+expandY);
                 moving|=left.moving(targetL)||right.moving(targetR);
             }else pill.setEmpty();
             boolean capture=!prepared||moved||changed||now-lastCapture>=(save?110:(moving||c.pressed?110:42));
@@ -456,16 +480,26 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 foregroundDirty=false;lastForeground=now;
             }
             if(!prepared||moved||moving||configChanged||redrawIcons){
-            if((!save&&l>0.002f&&!pill.isEmpty())||KrakenSettings.glow()){
-                iconShader.setFloatUniform("pill",pill.left,pill.top,pill.right,pill.bottom);
-                iconShader.setFloatUniform("lift",save?0f:l);iconShader.setFloatUniform("pad",0f);
-                iconShader.setFloatUniform("chromatic",KrakenSettings.chromatic()&&!save?1f:0f);
-                iconShader.setFloatUniform("strengthScale",KrakenSettings.strength()/100f);
-                iconShader.setFloatUniform("roundness",KrakenSettings.rounding()/100f);
-                iconShader.setFloatUniform("halo",KrakenSettings.glow()?Math.max(1f,c.density*1.15f):0f);
-                iconShader.setFloatUniform("haloDark",c.dark()?1f:0f);
-                icons.setRenderEffect(RenderEffect.createRuntimeShaderEffect(iconShader,"scene"));
-            }else icons.setRenderEffect(null);
+                RenderEffect glow=null,warp=null;
+                if(KrakenSettings.glow()){
+                    float halo=Math.max(1f,c.density*1.15f);
+                    if(glowEffect==null||halo!=lastHalo){
+                        glowShader.setFloatUniform("halo",halo);
+                        glowEffect=RenderEffect.createRuntimeShaderEffect(glowShader,"scene");lastHalo=halo;
+                    }
+                    glow=glowEffect;
+                }
+                if(!save&&l>0.002f&&!pill.isEmpty()){
+                    iconShader.setFloatUniform("pill",pill.left,pill.top,pill.right,pill.bottom);
+                    iconShader.setFloatUniform("lift",l);iconShader.setFloatUniform("pad",0f);
+                    iconShader.setFloatUniform("chromatic",KrakenSettings.chromatic()?1f:0f);
+                    iconShader.setFloatUniform("strengthScale",KrakenSettings.strength()/100f);
+                    iconShader.setFloatUniform("roundness",KrakenSettings.rounding()/100f);
+                    warp=RenderEffect.createRuntimeShaderEffect(iconShader,"scene");
+                }
+                // Inner effect adds stroke to the actual glyph image; outer effect then refracts
+                // the entire composite, not a second unwarped copy of the foreground.
+                icons.setRenderEffect(warp!=null&&glow!=null?RenderEffect.createChainEffect(warp,glow):warp!=null?warp:glow);
             }
             prepared=true;
             if(moving)c.bar.postInvalidateOnAnimation();

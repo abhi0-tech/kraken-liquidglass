@@ -1,6 +1,9 @@
 package dev.kraken.glass;
 
 import android.app.Activity;
+import android.app.Dialog;
+import android.view.Window;
+import android.view.WindowInsets;
 import android.app.Application;
 import android.app.Fragment;
 import android.app.FragmentManager;
@@ -74,6 +77,40 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         page.setOrder(Integer.MAX_VALUE-100);
         screen.addPreference(page);
         populate(page,activity);
+        page.setOnPreferenceClickListener(p->{
+            // PreferenceScreen opens a separate native dialog. Apply real system-bar insets
+            // to that window, rather than to the outer Morphe settings activity.
+            activity.getWindow().getDecorView().post(()->insetPage(page,activity));
+            activity.getWindow().getDecorView().postDelayed(()->insetPage(page,activity),100);
+            return false;
+        });
+    }
+    private static final java.util.WeakHashMap<View,Boolean> insetPages=new java.util.WeakHashMap<>();
+    private static void insetPage(PreferenceScreen page,Activity activity){
+        Dialog dialog=page.getDialog();if(dialog==null)return;
+        Window window=dialog.getWindow();if(window==null)return;
+        View content=window.findViewById(android.R.id.content);
+        if(content==null||insetPages.containsKey(content))return;
+        insetPages.put(content,true);dialog.setTitle("Kraken Liquid Glass");
+        final int left=content.getPaddingLeft(),top=content.getPaddingTop(),right=content.getPaddingRight(),bottom=content.getPaddingBottom();
+        final int[] loc=new int[2];
+        java.util.function.BiConsumer<View,WindowInsets> apply=(v,insets)->{
+            if(insets==null)return;
+            android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+            v.getLocationInWindow(loc);
+            int safeTop=Math.max(top,Math.max(0,bars.top-loc[1])+dp(activity,8));
+            int rootBottom=window.getDecorView().getHeight();
+            int safeBottom=Math.max(bottom,Math.max(0,loc[1]+v.getHeight()-(rootBottom-bars.bottom)));
+            if(v.getPaddingTop()!=safeTop||v.getPaddingBottom()!=safeBottom)v.setPadding(left,safeTop,right,safeBottom);
+        };
+        content.setOnApplyWindowInsetsListener((v,insets)->{apply.accept(v,insets);return insets;});
+        // Some dialog themes consume insets before dispatch to the content view.
+        content.post(()->{
+            WindowInsets wi=window.getDecorView().getRootWindowInsets();
+            if(wi==null)wi=activity.getWindow().getDecorView().getRootWindowInsets();
+            apply.accept(content,wi);
+        });
+        content.requestApplyInsets();
     }
     private static void populate(PreferenceScreen page,Context a){
         page.removeAll();

@@ -27,6 +27,7 @@ public final class GlassBridge {
         try { GlassController.attach(bar); return GlassController.touch(bar, event); }
         catch (RuntimeException | LinkageError e) { Log.w("KrakenGlass", "Touch hook failed", e); return false; }
     }
+    public static void shortsRoot(View view){if(Build.VERSION.SDK_INT>=33)PlayerClearance.registerShorts(view);}
     private static java.lang.ref.WeakReference<Object> publisher=new java.lang.ref.WeakReference<>(null);
     private static Enum<?> kind;
     private static int nativeHeight,reportedHeight;
