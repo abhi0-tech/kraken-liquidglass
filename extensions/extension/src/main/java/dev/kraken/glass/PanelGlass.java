@@ -147,6 +147,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     // surface directly, retaining only the last clean non-video host frame.
     private static final class Backdrop implements ViewTreeObserver.OnPreDrawListener {
         final WeakReference<Window> window; final WeakReference<View> root;
+        long navigationUntil;
         Frame clean; VideoFrame video; boolean pending,videoPending; long last,lastSearch;
         WeakReference<View> surface=new WeakReference<>(null);
         final Bitmap[] buffers=new Bitmap[4];
@@ -165,7 +166,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         }
         @Override public boolean onPreDraw(){
             View v=root.get();if(v==null||!enabled())return true;
-            if(!externalOpen(v)&&!inspect(v)&&v.hasWindowFocus())captureWindow(320);
+            if(SystemClock.uptimeMillis()>=navigationUntil&&!externalOpen(v)&&!inspect(v)&&v.hasWindowFocus())captureWindow(320);
             return true;
         }
         void captureWindow(int interval){
@@ -338,6 +339,10 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             decor.invalidate();
         });
     }
+    static void prioritizeNavigation(View root){
+        Backdrop b=backdrops.get(root);
+        if(b!=null)b.navigationUntil=SystemClock.uptimeMillis()+240;
+    }
     static boolean externalPopup(View root){
         Backdrop b=backdrops.get(root);
         return b!=null&&b.externalOpen(root);
@@ -379,6 +384,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         if(root==null)return false;
         Backdrop bg=backdrops.get(root);if(bg!=null&&bg.externalOpen(root))return true;
         long now=SystemClock.uptimeMillis();Long prev=scans.get(root);
+
         WeakReference<View> ref=visibleSheets.get(root);View sheet=ref==null?null:ref.get();
         if(prev==null||now-prev>=90||sheet!=null&&!actuallyVisible(sheet)){
             scans.put(root,now);sheet=findSheet(root);visibleSheets.put(root,new WeakReference<>(sheet));
@@ -388,7 +394,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         }
         if(sheet!=null&&actuallyVisible(sheet)&&validSurface(sheet,root)&&safePanel(sheet,root))return true;
         // A fullscreen share wrapper is a modal, but is not itself a glass panel.
-        int id=root.getResources().getIdentifier("unified_share_panel","id",root.getContext().getPackageName());
+        int id=viewId(root,"unified_share_panel");
         View share=id==0?null:root.findViewById(id);
         return share!=null&&actuallyVisible(share);
     }
@@ -456,7 +462,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     }
     private static View findSheet(View root,String[] ids){
         for(String name:ids){
-            int id=root.getResources().getIdentifier(name,"id",root.getContext().getPackageName());
+            int id=viewId(root,name);
             if(id==0)continue;
             View v=root.findViewById(id);
             if(!(v instanceof ViewGroup)||!actuallyVisible(v))continue;
@@ -651,8 +657,18 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         }
         return false;
     }
+    // Only identifiers are shared. Views still belong to their current window.
+    private static final WeakHashMap<android.content.res.Resources,java.util.HashMap<String,Integer>> idsByResources=new WeakHashMap<>();
+    private static int viewId(View parent,String name){
+        android.content.res.Resources res=parent.getResources();
+        java.util.HashMap<String,Integer> ids=idsByResources.get(res);
+        if(ids==null){ids=new java.util.HashMap<>();idsByResources.put(res,ids);}
+        Integer id=ids.get(name);
+        if(id==null){id=res.getIdentifier(name,"id",parent.getContext().getPackageName());ids.put(name,id);}
+        return id;
+    }
     private static View visibleId(View parent,String name){
-        int id=parent.getResources().getIdentifier(name,"id",parent.getContext().getPackageName());
+        int id=viewId(parent,name);
         View v=id==0?null:parent.findViewById(id);
         return v!=null&&actuallyVisible(v)?v:null;
     }

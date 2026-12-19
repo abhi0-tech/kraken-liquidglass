@@ -273,7 +273,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
                 }).show();return true;
         });maintenance.addPreference(reset);
         PreferenceCategory about=category(page,a,"About");
-        Preference version=new Preference(a);version.setTitle("Version");version.setSummary("0.4.17");
+        Preference version=new Preference(a);version.setTitle("Version");version.setSummary("0.4.18");
         version.setIcon(new GlassIcon(a));version.setSelectable(false);about.addPreference(version);
         Preference github=new Preference(a);github.setTitle("GitHub");github.setIcon(new Mark(a,"link"));
         github.setOnPreferenceClickListener(p->{
@@ -393,7 +393,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
             lens.setFloatUniform("dark",dark?1f:0f);
             lens.setFloatUniform("strengthScale",(menu?menuStrength():strength())/100f);
             lens.setFloatUniform("chromatic",chromatic()?1f:0f);
-            float bw=w*width()/100f,bh=62*u*size()/100f;
+            float bw=w*width()/100f,bh=54*u*size()/100f;
             float left=(w-bw)/2,top=h-bh-gap()*u,cell=bw/3;
             float center=left+cell*(selected+.5f);
             if(menu){
