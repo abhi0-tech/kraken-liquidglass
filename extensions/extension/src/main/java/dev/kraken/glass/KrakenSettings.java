@@ -273,7 +273,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
                 }).show();return true;
         });maintenance.addPreference(reset);
         PreferenceCategory about=category(page,a,"About");
-        Preference version=new Preference(a);version.setTitle("Version");version.setSummary("0.4.18");
+        Preference version=new Preference(a);version.setTitle("Version");version.setSummary("0.4.19");
         version.setIcon(new GlassIcon(a));version.setSelectable(false);about.addPreference(version);
         Preference github=new Preference(a);github.setTitle("GitHub");github.setIcon(new Mark(a,"link"));
         github.setOnPreferenceClickListener(p->{
@@ -411,7 +411,8 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
                 if(t<1f)postInvalidateOnAnimation();
                 float half=cell*(.40f+.12f*lift);
                 center=Math.max(half,Math.min(w-half,center));
-                lens.setFloatUniform("pill",center-half,top+2*u-15*u*lift,center+half,Math.min(h,top+bh-2*u+5*u*lift));
+                float cy=top+bh*.5f,ry=Math.min(h-cy,bh*.5f-2*u+14*u*lift);
+                lens.setFloatUniform("pill",center-half,cy-ry,center+half,cy+ry);
                 lens.setFloatUniform("roundness",rounding()/100f);lens.setFloatUniform("pad",0f);
                 lens.setFloatUniform("lift",lift);
                 lens.setFloatUniform("frost",0f);lens.setFloatUniform("tintAmount",navbarTint()/100f);

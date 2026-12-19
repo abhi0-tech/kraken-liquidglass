@@ -3,7 +3,7 @@ package dev.kraken.glass;
 /** Kraken optical compositor: rounded refraction, adaptive tint and edge dispersion. */
 final class GlassShader {
     private GlassShader() {}
-    static final String CODE =
+    private static final String COMMON =
         "uniform shader scene; uniform float chromatic; uniform float strengthScale; uniform float roundness;\n" +
         "uniform float4 bounds;\n" +
         "uniform float4 pill;\n" +
@@ -65,20 +65,20 @@ final class GlassShader {
         "half3 underAt(float2 p) {\n" +
         " half4 bar=barAt(p);\n" +
         " return bar.rgb+scene.eval(p+float2(pad,pad)).rgb*(1.0-bar.a);\n" +
-        "}\n" +
-        "half4 main(float2 uv) {\n" +
-        " float2 p=uv-float2(pad,pad);\n" +
-        " half4 outColor=barAt(p);\n" +
+        "}\n";
+    // Render the bar once, retaining scene pixels outside its rim for the raised lens.
+    static final String BASE=COMMON+"half4 main(float2 uv){return half4(underAt(uv),1.0);}";
+    private static final String LENS_BODY =
         " if(pill.z>pill.x && pill.w>pill.y) {\n" +
         "  float2 pe=capsule(p,pill);\n" +
         "  float pa=clamp(0.5-pe.x,0.0,1.0);\n" +
         "  if(pa>0.0) {\n" +
         "   if(frost>0.5) { half3 fc=mix(underAt(p),mix(half3(0.85),half3(0.38),half(dark)),half(0.55)); fc=rimLight(fc,p,pill,pe,0.34); return half4(fc*half(pa),half(pa))+outColor*half(1.0-pa); }\n" +
         "   float2 n=normalAt(p,pill);\n" +
-        "   float x=clamp(-pe.x/max(pe.y*(0.68+0.24*lift),1.0),0.0,1.0);\n" +
-        "   float profile=mix(1.0-sqrt(max(0.0,x*(2.0-x))),pow(1.0-x,1.65),0.30+0.25*lift); float bend=pe.y*(0.15+0.49*lift)*strengthScale*profile;\n" +
-        "   float2 q=p-n*bend;\n" +
-        "   float2 delta=n*min(1.8,bend*(0.025+0.035*lift))*chromatic;\n" +
+        "   float t=clamp(-pe.x/max(pe.y,1.0),0.0,1.0); float edge=4.0*t*(1.0-t);\n" +
+        "   float2 offset=p-(pill.xy+pill.zw)*0.5; float bend=pe.y*0.16*edge*edge*strengthScale*lift;\n" +
+        "   float2 q=p-n*bend-offset*(0.055*lift*strengthScale*smoothstep(0.0,0.55,t));\n" +
+        "   float2 delta=n*min(0.65,bend*0.036)*chromatic;\n" +
         "   half3 pc=underAt(q); if(chromatic>0.5) pc=mix(pc,half3(underAt(q+delta).r,pc.g,underAt(q-delta).b),half(0.42));\n" +
         "   pc=mix(pc,half3(1.0),half(0.047+0.025*lift+0.105*(1.0-dark)));\n" +
         "   pc=rimLight(pc,p,pill,pe,0.40+0.42*lift);\n" +
@@ -88,12 +88,12 @@ final class GlassShader {
         " }\n" +
         " return outColor;\n" +
         "}";
-    static final String ICONS =
-        "uniform shader scene; uniform float chromatic; uniform float4 pill; uniform float lift; uniform float pad; uniform float strengthScale; uniform float roundness;\n" +
-        "half4 main(float2 uv) {\n" +
-        " half4 orig=scene.eval(uv); if(lift<=0.002 || pill.z<=pill.x || pill.w<=pill.y) return orig;\n" +
-        " float2 p=uv-float2(pad); float2 h=max((pill.zw-pill.xy)*0.5,float2(0.01)); float r=min(h.x,h.y)*roundness; float2 d=p-(pill.xy+pill.zw)*0.5; float2 q=d-clamp(d,-(h-r),h-r); float len=length(q); float e=len-r;\n" +
-        " if(e>=0.0) return orig; float2 n=q/max(len,0.001); float x=clamp(-e/max(r*(0.68+0.24*lift),1.0),0.0,1.0); float profile=mix(1.0-sqrt(max(0.0,x*(2.0-x))),pow(1.0-x,1.65),0.30+0.25*lift); float bend=r*(0.15+0.49*lift)*strengthScale*profile*lift; float mask=clamp(-e/1.5,0.0,1.0); float2 pos=uv-n*bend; float2 delta=n*min(1.4,bend*0.035)*chromatic; half4 gg=scene.eval(pos); half4 refr=gg; if(chromatic>0.5) { half4 rr=scene.eval(pos+delta); half4 bb=scene.eval(pos-delta); half a=max(rr.a,max(gg.a,bb.a)); refr=mix(gg,half4(min(half3(rr.r,gg.g,bb.b),half3(a)),a),half(0.30)); } return mix(orig,refr,half(mask)); }";
+    static final String CODE=COMMON+
+        "half4 main(float2 uv){float2 p=uv-float2(pad);half4 outColor=barAt(p);\n"+LENS_BODY;
+    static final String LENS=COMMON+
+        "half4 main(float2 uv){float2 p=uv;float a=clamp(0.5-capsule(p,bounds).x,0.0,1.0);half4 outColor=scene.eval(p)*half(a);\n"+
+        LENS_BODY.replace("underAt(p)","scene.eval(p).rgb").replace("underAt(q)","scene.eval(q).rgb")
+            .replace("underAt(q+delta)","scene.eval(q+delta).rgb").replace("underAt(q-delta)","scene.eval(q-delta).rgb");
     static final String PANEL =
         "uniform shader scene; uniform float2 size; uniform float radius; uniform float density; uniform float dark; uniform float strengthScale; uniform float chromatic; uniform float frost; uniform float pad;\n" +
         "half4 main(float2 uv){float2 p=uv-float2(pad); float2 h=size*0.5; float r=min(radius,min(h.x,h.y)); float2 d=p-h; float2 q=abs(d)-(h-r); float edge=length(max(q,0.0))+min(max(q.x,q.y),0.0)-r; float alpha=clamp(0.5-edge,0.0,1.0); if(alpha<=0.0)return half4(0.0); float2 n=sign(d)*max(q,0.0); if(length(n)<0.001)n= q.x>q.y?float2(sign(d.x),0.0):float2(0.0,sign(d.y)); n=n/max(length(n),0.001); float depth=min(36.0*density,0.30*min(size.x,size.y)); float profile=clamp(-edge/max(depth,1.0),0.0,1.0); float bend=depth*1.45*strengthScale*(1.0-sqrt(max(0.0,profile*(2.0-profile))))*(1.0-frost); float2 t=uv+n*bend; float2 delta=n*bend*0.10*chromatic; half3 c=scene.eval(t).rgb; if(chromatic>0.5)c=half3(scene.eval(t+delta).r,c.g,scene.eval(t-delta).b); half3 tint=mix(half3(0.98,0.98,0.99),half3(0.08,0.08,0.095),half(dark)); c=mix(c,tint,half(mix(0.42,0.37,dark))); float rim=clamp(1.0+edge/max(1.22*density,1.0),0.0,1.0); float shine=pow(clamp(abs(n.x+n.y)*0.7071,0.0,1.0),1.5); c=mix(c,half3(1.0),half(rim*shine*mix(0.30,0.13,dark))); return half4(c*half(alpha),half(alpha));}";
