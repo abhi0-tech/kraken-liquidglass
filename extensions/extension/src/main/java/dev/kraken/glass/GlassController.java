@@ -157,7 +157,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         return false;
     }
     private boolean shieldTouch(MotionEvent event){
-        if(root==null)return false;
+        if(modal||root==null)return false;
         root.getLocationOnScreen(rootScreenXY);
         root.getLocationInWindow(rootXY);
         float x=event.getRawX()-(rootScreenXY[0]-rootXY[0]),y=event.getRawY()-(rootScreenXY[1]-rootXY[1]);
@@ -352,8 +352,9 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             // External windows already handle stacking and touch interception.
             // Keep the underlying capsule and its native alpha intact.
             boolean external=PanelGlass.externalPopup(currentRoot);
-            modal=!external&&PanelGlass.inspect(currentRoot);
-            if(external&&active&&glass!=null&&glass.prepared&&bar.isShown()){
+            boolean blocking=PanelGlass.shortsSheetOpen(currentRoot);
+            modal=(!external&&PanelGlass.inspect(currentRoot))||blocking;
+            if(!modal&&external&&active&&glass!=null&&glass.prepared&&bar.isShown()){
                 pressed=false;dragging=false;dragWindowX=Float.NaN;shieldOwned=false;
                 if(shield!=null)shield.setVisibility(View.INVISIBLE);
                 if(bar.getAlpha()!=NATIVE_ALPHA)bar.setAlpha(NATIVE_ALPHA);
@@ -382,7 +383,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(modal){
                 // Give the native sheet ownership of visibility during its transition.
                 if(!previousModal){
-                    recoverShorts=recent||recoverShorts&&now<recoveryUntil;
+                    recoverShorts=(blocking&&savedRoot.get()==currentRoot)||recent||recoverShorts&&now<recoveryUntil;
                     if(active&&Math.abs(bar.getAlpha()-NATIVE_ALPHA)<0.0001f)bar.setAlpha(baseAlpha);
                     pressed=false;dragging=false;dragWindowX=Float.NaN;shieldOwned=false;
                     if(shield!=null)shield.setVisibility(View.INVISIBLE);
@@ -618,7 +619,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 RenderEffect glow=null,warp=null;
                 if(KrakenSettings.glow()){
                     float halo=Math.max(0.65f,c.density*(c.dark()?0.75f:0.70f));
-                    float glowStrength=c.dark()?0.46f:0.45f;
+                    float glowStrength=c.dark()?0.46f:0.19f;
                     if(glowEffect==null||halo!=lastHalo||glowStrength!=lastGlowStrength){
                         glowShader.setFloatUniform("halo",halo);
                         glowShader.setFloatUniform("strength",glowStrength);

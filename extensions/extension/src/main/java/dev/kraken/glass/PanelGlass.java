@@ -62,6 +62,25 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private int lastX=Integer.MIN_VALUE,lastY,lastW,lastH;
     private static final WeakHashMap<View,Backdrop> backdrops=new WeakHashMap<>();
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
+    // Keep at most one pending capture while a popup moves.
+    private static final java.util.concurrent.ThreadPoolExecutor BLUR =
+        new java.util.concurrent.ThreadPoolExecutor(1,1,10,java.util.concurrent.TimeUnit.SECONDS,
+            new java.util.concurrent.ArrayBlockingQueue<Runnable>(1),
+            new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy());
+    private void soften(Frame input){
+        float radius=KrakenSettings.menuBlur();
+        if(radius<=0)return;
+        BLUR.execute(()->{
+            Bitmap result=input.blurred(radius);
+            MAIN.post(()->{
+                View v=target.get();
+                if(!running||frame!=input||v==null)return;
+                backdrop=bitmapShader(result);
+                lastX=Integer.MIN_VALUE;
+                v.postInvalidateOnAnimation();
+            });
+        });
+    }
     private static final class Frame {
         final Bitmap bitmap; final int x,y,w,h;
         private Bitmap softened; private int cachedRadius=-1;
@@ -261,6 +280,18 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         Backdrop b=backdrops.get(root);
         return b!=null&&b.externalOpen(root);
     }
+    // Visibility only. Comments keep their original drawing and input handling.
+    static boolean shortsSheetOpen(View root){
+        if(!PlayerClearance.isShorts(root,null))return false;
+        android.view.WindowInsets insets=root.getRootWindowInsets();
+        if(insets!=null&&insets.isVisible(android.view.WindowInsets.Type.ime()))return true;
+        if(visibleId(root,"comments_header_layout")!=null||visibleId(root,"comments_title")!=null)return true;
+        View top=visibleId(root,"engagement_panel_top_bar");
+        if(top==null)return false;
+        Rect r=new Rect();
+        return top.getGlobalVisibleRect(r)&&r.top>root.getHeight()*0.06f
+            &&r.top<root.getHeight()*0.85f&&r.width()>root.getWidth()*0.55f;
+    }
     static boolean inspect(View root){
         if(root==null)return false;
         Backdrop bg=backdrops.get(root);if(bg!=null&&bg.externalOpen(root))return true;
@@ -425,7 +456,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private PanelGlass(View v,View h,Frame frame){
         target=new WeakReference<>(v);host=new WeakReference<>(h);this.frame=frame;
         density=v.getResources().getDisplayMetrics().density;dark=probablyDark(v,h);
-        backdrop=bitmapShader(frame.blurred(KrakenSettings.menuBlur()));videoShader=backdrop;
+        backdrop=bitmapShader(frame.bitmap);videoShader=backdrop;
     }
     private static BitmapShader transparent;
     private static BitmapShader transparentShader(){
@@ -475,10 +506,15 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         View v=id==0?null:parent.findViewById(id);
         return v!=null&&actuallyVisible(v)?v:null;
     }
+    private static boolean matchesTitle(String title,String text){
+        return title.equalsIgnoreCase(text)||("Comments".equals(title)
+            &&text.regionMatches(true,0,"Comments",0,8)&&text.length()>8
+            &&!Character.isLetter(text.charAt(8)));
+    }
     private static boolean heading(View v,String title){
         if(v==null||!v.isShown())return false;
-        if(title.equalsIgnoreCase(String.valueOf(v.getContentDescription()).trim()))return true;
-        if(v instanceof android.widget.TextView&&title.equalsIgnoreCase(
+        if(matchesTitle(title,String.valueOf(v.getContentDescription()).trim()))return true;
+        if(v instanceof android.widget.TextView&&matchesTitle(title,
                 String.valueOf(((android.widget.TextView)v).getText()).trim()))return true;
         if(v instanceof ViewGroup){
             ViewGroup group=(ViewGroup)v;
@@ -527,6 +563,8 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     }
     private void attachNativeBackground(View v){
         // Keep baked surface pixels for the compositor's foreground mask.
+        // A single-row popup often paints a second opaque inset inside its padding.
+        if(v.getRootView()!=host.get()&&v.getHeight()<110f*density)return;
         if(paintedContent(v,0))return;
         // Prefer replacing a real native panel drawable. No RenderEffect is
         // applied to glyphs/icons in this path, including white share-app logos.
@@ -581,7 +619,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         attachNativeBackground(v);
         observer=v.getViewTreeObserver();observer.addOnPreDrawListener(this);
         v.addOnAttachStateChangeListener(this);onPreDraw();v.invalidate();
-        if(installed.get(v)==this){running=true;MAIN.post(tick);}
+        if(installed.get(v)==this){running=true;soften(frame);MAIN.postDelayed(tick,100);}
     }
     @Override public void onViewAttachedToWindow(View v){}
     @Override public void onViewDetachedFromWindow(View v){restore(v);}
@@ -598,7 +636,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             boolean changed=fresh!=null&&fresh!=frame;
             boolean videoChanged=vf!=videoFrame;
             if(!themeChanged&&!changed&&!videoChanged&&x==lastX&&y==lastY&&w==lastW&&height==lastH)return true;
-            if(changed){frame=fresh;backdrop=bitmapShader(frame.blurred(KrakenSettings.menuBlur()));}
+            if(changed){frame=fresh;backdrop=bitmapShader(frame.bitmap);soften(frame);}
             if(videoChanged){videoFrame=vf;videoShader=vf!=null?bitmapShader(vf.bitmap):backdrop;}
             lastX=x;lastY=y;lastW=w;lastH=height;
             matrix.setScale(frame.w/(float)frame.bitmap.getWidth(),frame.h/(float)frame.bitmap.getHeight());

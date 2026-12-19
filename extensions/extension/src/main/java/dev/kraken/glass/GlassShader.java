@@ -50,7 +50,7 @@ final class GlassShader {
         "}\n" +
         "half3 adaptiveTint(half3 c) {\n" +
         " float lum=dot(float3(c),float3(0.2126,0.7152,0.0722));\n" +
-        " float weight=mix(0.32+2.35*(1.0-smoothstep(0.12,0.78,lum)),0.36+0.80*smoothstep(0.28,0.90,lum),dark)*tintAmount;\n" +
+        " float weight=mix(0.18+2.15*(1.0-smoothstep(0.09,0.65,lum)),0.36+0.80*smoothstep(0.28,0.90,lum),dark)*tintAmount;\n" +
         " return mix(c,mix(half3(0.96,0.97,0.99),half3(0.07,0.08,0.10),half(dark)),half(weight));\n" +
         "}\n" +
         "half4 barAt(float2 p) {\n" +
@@ -80,7 +80,7 @@ final class GlassShader {
         "   float2 q=p-n*bend;\n" +
         "   float2 delta=n*min(1.8,bend*(0.025+0.035*lift))*chromatic;\n" +
         "   half3 pc=underAt(q); if(chromatic>0.5) pc=mix(pc,half3(underAt(q+delta).r,pc.g,underAt(q-delta).b),half(0.42));\n" +
-        "   pc=mix(pc,half3(1.0),half(0.047+0.025*lift));\n" +
+        "   pc=mix(pc,half3(1.0),half(0.047+0.025*lift+0.105*(1.0-dark)));\n" +
         "   pc=rimLight(pc,p,pill,pe,0.40+0.42*lift);\n" +
         "   float ring=clamp(1.0-abs(pe.x+pe.y*0.105)/max(pe.y*0.12,1.0),0.0,1.0); float directional=abs(n.y)*0.65+0.35; pc=mix(pc,half3(0.96,0.97,1.0),half(ring*directional*(0.025+0.065*lift)));\n" +
         "   outColor=half4(pc*half(pa),half(pa))+outColor*half(1.0-pa);\n" +
@@ -109,7 +109,7 @@ final class GlassShader {
         "half4 main(float2 p){\n"+
         " half4 src=scene.eval(p); float3 rgb=float3(src.rgb)/max(float(src.a),0.001);\n"+
         " float2 votes=vote(float2(0.045,0.18))+vote(float2(0.955,0.18))+vote(float2(0.045,0.49))+vote(float2(0.955,0.49))+vote(float2(0.045,0.81))+vote(float2(0.955,0.81));\n"+
-        " float isDark=abs(votes.x)>0.6?step(0.0,votes.x):dark; float surfacePresent=smoothstep(1.5,3.5,votes.y);\n"+
+        " if(votes.y<3.5) votes+=vote(float2(0.25,0.32))+vote(float2(0.75,0.32))+vote(float2(0.25,0.68))+vote(float2(0.75,0.68)); float isDark=abs(votes.x)>0.6?step(0.0,votes.x):dark; float surfacePresent=smoothstep(1.5,3.5,votes.y);\n"+
         " float lo=min(rgb.r,min(rgb.g,rgb.b)); float hi=max(rgb.r,max(rgb.g,rgb.b)); float neutral=1.0-smoothstep(0.045,0.14,hi-lo);\n"+
         " float key=mix(smoothstep(0.80,0.97,lo),1.0-smoothstep(0.145,0.27,hi),isDark)*neutral*surfacePresent;\n"+
         " float2 h=size*0.5; float r=min(radius,min(h.x,h.y)); float2 d=p-h; float2 q=abs(d)-(h-r); float e=length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;\n"+
@@ -119,7 +119,7 @@ final class GlassShader {
         " float profile=mix(1.0-sqrt(max(0.0,t*(2.0-t))),pow(1.0-t,1.6),0.52); float bend=min(18.0*density,depth*0.92*strengthScale*profile);\n"+
         " float2 samplePos=p-n*bend; half3 c=sampleBackdrop(samplePos); if(chromatic>0.5&&bend>0.25){float2 delta=n*min(1.2,bend*0.035); c=mix(c,half3(sampleBackdrop(samplePos+delta).r,c.g,sampleBackdrop(samplePos-delta).b),half(0.35));}\n"+
         " float lum=dot(float3(c),float3(0.2126,0.7152,0.0722)); half3 tint=mix(half3(0.97,0.98,0.99),half3(0.045,0.05,0.065),half(isDark));\n"+
-        " float tintWeight=clamp(mix(max(opacity,0.49)+0.21*(1.0-lum),max(opacity,0.39)+0.20*lum,isDark),0.0,0.90); c=mix(c,tint,half(tintWeight));\n"+
+        " float tintWeight=clamp(mix(max(opacity,0.37)+0.29*(1.0-lum),max(opacity,0.36)+0.31*lum,isDark),0.0,0.90); c=mix(c,tint,half(tintWeight));\n"+
         " float edge=clamp(1.0+e/max(1.3*density,1.0),0.0,1.0); float bevel=clamp(1.0+e/max(5.0*density,1.0),0.0,1.0); float highlight=max(dot(n,float2(-0.707,-0.707)),0.0);\n"+
         " half3 glass=mix(c,half3(0.14,0.16,0.20),half(bevel*bevel*0.10*(1.0-isDark)));\n"+
         " glass=mix(glass,half3(0.96,0.97,1.0),half(edge*(0.24+0.38*highlight)+bevel*bevel*(0.04+0.08*highlight)));\n"+
