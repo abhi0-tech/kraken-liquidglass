@@ -122,6 +122,22 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         }
         Frame(Bitmap b,int x,int y,int w,int h){bitmap=b;this.x=x;this.y=y;this.w=w;this.h=h;}
     }
+    // One in-flight frame per host. Work buffers are shared only by the serial worker.
+    private static final java.util.concurrent.ExecutorService VIDEO_BLUR=
+        java.util.concurrent.Executors.newSingleThreadExecutor(r->new Thread(r,"Kraken video blur"));
+    private static int[] pixels=new int[0],scratch=new int[0];
+    private static void filterVideo(Bitmap image,int totalRadius){
+        int w=image.getWidth(),h=image.getHeight(),size=w*h;
+        if(pixels.length<size){pixels=new int[size];scratch=new int[size];}
+        image.getPixels(pixels,0,w,0,0,w,h);
+        for(int pass=0;pass<3;pass++){
+            int radius=(totalRadius+pass)/3;
+            if(radius==0)continue;
+            Frame.box(pixels,scratch,w,h,radius,true);
+            Frame.box(scratch,pixels,w,h,radius,false);
+        }
+        image.setPixels(pixels,0,w,0,0,w,h);
+    }
     private static final class VideoFrame {
         final Bitmap bitmap;final Rect full,visible;
         VideoFrame(Bitmap b,Rect f,Rect v){bitmap=b;full=f;visible=v;}
@@ -173,6 +189,20 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                 },MAIN);
             }catch(RuntimeException e){pending=false;bitmap.recycle();}
         }
+        void submitVideo(View source,Bitmap image,Rect full,Rect visible){
+            int radius=Math.round(3f*Math.max(0f,KrakenSettings.menuBlur()*.84f*image.getWidth()/full.width()-.5f));
+            Runnable publish=()->{
+                videoPending=false;
+                if(source.isShown()&&source.isAttachedToWindow()&&source.getRootView()==root.get())
+                    video=new VideoFrame(image,full,visible);
+            };
+            if(radius<1||KrakenSettings.menuBlur()<=5){publish.run();return;}
+            videoPending=true;
+            VIDEO_BLUR.execute(()->{
+                try{filterVideo(image,radius);MAIN.post(publish);}
+                catch(RuntimeException e){MAIN.post(()->videoPending=false);}
+            });
+        }
         boolean captureVideo(View panel){
             View v=root.get();if(v==null||!enabled())return false;
             if(videoPending)return true;
@@ -194,7 +224,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                 video=null;return false;
             }
             // Broader kernels use a smaller source so adjacent GPU taps overlap.
-            float down=Math.max(Math.max(2f,KrakenSettings.menuBlur()*.75f),Math.max(full.width(),full.height())/800f);
+            float down=Math.max(Math.max(2f,Math.min(5f,2f+KrakenSettings.menuBlur()*.19f)),Math.max(full.width(),full.height())/800f);
             int bw=Math.max(1,Math.round(full.width()/down)),bh=Math.max(1,Math.round(full.height()/down));
             if(source instanceof android.view.SurfaceView){
                 Bitmap b=nextBuffer(bw,bh);videoPending=true;
@@ -202,12 +232,12 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                     PixelCopy.request((android.view.SurfaceView)source,b,result->{
                         videoPending=false;
                         if(result==PixelCopy.SUCCESS&&source.isAttachedToWindow()&&source.isShown())
-                            video=new VideoFrame(b,full,visible);
+                            submitVideo(source,b,full,visible);
                         else if(!source.isShown())video=null;
                     },MAIN);
                 }catch(RuntimeException e){videoPending=false;surface.clear();video=null;}
             }else if(source instanceof android.view.TextureView){
-                try{Bitmap b=((android.view.TextureView)source).getBitmap(nextBuffer(bw,bh));if(b!=null)video=new VideoFrame(b,full,visible);}
+                try{Bitmap b=((android.view.TextureView)source).getBitmap(nextBuffer(bw,bh));if(b!=null)submitVideo(source,b,full,visible);}
                 catch(RuntimeException e){video=null;}
             }
             return true;
@@ -781,7 +811,8 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             matrix.setScale(frame.w/(float)frame.bitmap.getWidth(),frame.h/(float)frame.bitmap.getHeight());
             matrix.postTranslate(frame.x-x,frame.y-y);backdrop.setLocalMatrix(matrix);
             shader.setInputShader("backdrop",backdrop);
-            shader.setFloatUniform("videoBlur",(float)KrakenSettings.menuBlur());
+            // Large radii have already been filtered before bilinear upsampling.
+            shader.setFloatUniform("videoBlur",Math.min(5f,KrakenSettings.menuBlur()));
             if(videoFrame!=null){
                 Rect f=videoFrame.full,r=videoFrame.visible;
                 Matrix vm=new Matrix();vm.setScale(f.width()/(float)videoFrame.bitmap.getWidth(),f.height()/(float)videoFrame.bitmap.getHeight());

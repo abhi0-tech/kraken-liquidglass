@@ -56,7 +56,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
     static boolean enabled() { return prefs!=null && prefs.getBoolean("enabled",false); }
     static boolean chromatic() { return prefs==null || prefs.getBoolean("chromatic",true); }
     static int size() { return number("size",88); }
-    static int gap() { return number("gap",16); }
+    static int gap() { return number("gap",10); }
     static int width() { return number("width",92); }
     static int rounding() { return number("rounding",100); }
     static int strength() { return number("strength",100); }
@@ -238,7 +238,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         PreferenceCategory layout=category(navigation,a,"Shape and position");
         slider(layout,a,"Navigation size","%",75,100,"size",88);
         slider(layout,a,"Bar width","%",80,100,"width",92);
-        slider(layout,a,"Bottom clearance"," dp",0,40,"gap",16);
+        slider(layout,a,"Bottom clearance"," dp",0,40,"gap",10);
         slider(layout,a,"Corner roundness","%",30,100,"rounding",100);
         PreferenceCategory gesture=category(navigation,a,"Interaction");
         toggle(gesture,a,"Slide to change tabs","slide",true).setSummary("Drag the active lens across tabs");
@@ -273,7 +273,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
                 }).show();return true;
         });maintenance.addPreference(reset);
         PreferenceCategory about=category(page,a,"About");
-        Preference version=new Preference(a);version.setTitle("Version");version.setSummary("0.4.16");
+        Preference version=new Preference(a);version.setTitle("Version");version.setSummary("0.4.17");
         version.setIcon(new GlassIcon(a));version.setSelectable(false);about.addPreference(version);
         Preference github=new Preference(a);github.setTitle("GitHub");github.setIcon(new Mark(a,"link"));
         github.setOnPreferenceClickListener(p->{
@@ -393,8 +393,8 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
             lens.setFloatUniform("dark",dark?1f:0f);
             lens.setFloatUniform("strengthScale",(menu?menuStrength():strength())/100f);
             lens.setFloatUniform("chromatic",chromatic()?1f:0f);
-            float bw=w*width()/100f,bh=54*u*size()/100f;
-            float left=(w-bw)/2,top=h-bh-(gap()+4)*u,cell=bw/3;
+            float bw=w*width()/100f,bh=62*u*size()/100f;
+            float left=(w-bw)/2,top=h-bh-gap()*u,cell=bw/3;
             float center=left+cell*(selected+.5f);
             if(menu){
                 android.graphics.Matrix m=new android.graphics.Matrix();
