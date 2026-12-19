@@ -155,9 +155,9 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         void captureWindow(int interval){
             View v=root.get();Window w=window.get();
             if(v==null||w==null||!enabled()||pending||v.getWidth()<80||v.getHeight()<80)return;
+            long now=SystemClock.uptimeMillis();if(now-last<interval)return;
             boolean externalNow=externalOpen(v);
             if(!externalNow&&(!v.hasWindowFocus()||findSheet(v)!=null))return;
-            long now=SystemClock.uptimeMillis();if(now-last<interval)return;
             last=now;int[] xy=new int[2];v.getLocationOnScreen(xy);
             int vw=v.getWidth(),vh=v.getHeight();
             Bitmap bitmap=Bitmap.createBitmap(Math.max(1,vw/2),Math.max(1,vh/2),Bitmap.Config.ARGB_8888);
@@ -193,7 +193,8 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             if(full.width()<64||full.height()<64||!visible.intersects(xy[0],xy[1],xy[0]+panel.getWidth(),xy[1]+panel.getHeight())){
                 video=null;return false;
             }
-            float down=Math.max(2f,Math.max(full.width(),full.height())/800f);
+            // Broader kernels use a smaller source so adjacent GPU taps overlap.
+            float down=Math.max(Math.max(2f,KrakenSettings.menuBlur()*.75f),Math.max(full.width(),full.height())/800f);
             int bw=Math.max(1,Math.round(full.width()/down)),bh=Math.max(1,Math.round(full.height()/down));
             if(source instanceof android.view.SurfaceView){
                 Bitmap b=nextBuffer(bw,bh);videoPending=true;
@@ -780,6 +781,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             matrix.setScale(frame.w/(float)frame.bitmap.getWidth(),frame.h/(float)frame.bitmap.getHeight());
             matrix.postTranslate(frame.x-x,frame.y-y);backdrop.setLocalMatrix(matrix);
             shader.setInputShader("backdrop",backdrop);
+            shader.setFloatUniform("videoBlur",(float)KrakenSettings.menuBlur());
             if(videoFrame!=null){
                 Rect f=videoFrame.full,r=videoFrame.visible;
                 Matrix vm=new Matrix();vm.setScale(f.width()/(float)videoFrame.bitmap.getWidth(),f.height()/(float)videoFrame.bitmap.getHeight());

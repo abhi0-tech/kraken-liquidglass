@@ -37,6 +37,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         Context app=context.getApplicationContext();
         if (prefs==null) {
             prefs=app.getSharedPreferences("kraken_liquid_glass",Context.MODE_PRIVATE);
+            if(!prefs.contains("enabled"))prefs.edit().putBoolean("enabled",false).apply();
             for(String key:new String[]{"strength","menu_strength"})
                 if(prefs.getInt(key,100)>100)prefs.edit().putInt(key,100).apply();
             // Upgrade only the previous default, retaining manually adjusted values.
@@ -144,7 +145,14 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         float dx=b[0]-a[0]+(peer.getWidth()-icon.getWidth())*.5f;
         if(Math.abs(dx)>=1)icon.setTranslationX(icon.getTranslationX()+dx);
         label.getLocationInWindow(a);peerLabel.getLocationInWindow(b);
-        if(a[0]!=b[0])label.setTranslationX(label.getTranslationX()+b[0]-a[0]);
+        // Move the text column as a unit. Translating just the TextView clips its first letters.
+        View column=label;
+        while(column.getParent() instanceof ViewGroup){
+            ViewGroup parent=(ViewGroup)column.getParent();
+            if(parent==rows||parent.findViewById(android.R.id.icon)!=null)break;
+            column=parent;
+        }
+        if(a[0]!=b[0])column.setTranslationX(column.getTranslationX()+b[0]-a[0]);
     }
     private static final java.util.WeakHashMap<View,Boolean> insetPages=new java.util.WeakHashMap<>();
     private static void insetPage(PreferenceScreen page,Activity activity){
@@ -242,7 +250,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         PreferenceCategory backdrop=category(optics,a,"Backdrop");
         slider(backdrop,a,"Adaptive navbar tint","%",0,35,"navbar_tint",18);
         SwitchPreference blur=toggle(backdrop,a,"Blur navbar backdrop","blur",false);
-        SliderPreference amount=slider(backdrop,a,"Blur amount"," dp",1,20,"blur_amount",4);
+        SliderPreference amount=slider(backdrop,a,"Blur amount"," px",1,20,"blur_amount",4);
         PreferenceScreen menus=subpage(page,a,"menus","Menus and popups","Separate glass appearance for supported menus");
         SwitchPreference panels=toggle(menus,a,"Enable glass menus","panels",true);
         panels.setSummary("Video options, share sheets and supported dialogs");
@@ -265,7 +273,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
                 }).show();return true;
         });maintenance.addPreference(reset);
         PreferenceCategory about=category(page,a,"About");
-        Preference version=new Preference(a);version.setTitle("Version");version.setSummary("0.4.15");
+        Preference version=new Preference(a);version.setTitle("Version");version.setSummary("0.4.16");
         version.setIcon(new GlassIcon(a));version.setSelectable(false);about.addPreference(version);
         Preference github=new Preference(a);github.setTitle("GitHub");github.setIcon(new Mark(a,"link"));
         github.setOnPreferenceClickListener(p->{
@@ -374,7 +382,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         }
         private void render(Canvas c,float w,float h,float u){
             if(lens==null)lens=new android.graphics.RuntimeShader(menu?GlassShader.PANEL_COMPOSITE:GlassShader.CODE);
-            int blurPx=menu?menuBlur():blur()?Math.round(blurAmount()*u):0;
+            int blurPx=menu?menuBlur():blur()?blurAmount():0;
             if(lastBlur!=blurPx){
                 android.graphics.Bitmap image=scene.blurred(blurPx);
                 android.graphics.Shader.TileMode clamp=android.graphics.Shader.TileMode.CLAMP;
@@ -393,7 +401,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
                 m.setScale(w/scene.bitmap.getWidth(),h/scene.bitmap.getHeight());m.postTranslate(-w*.14f,-h*.1f);texture.setLocalMatrix(m);
                 lens.setInputShader("backdrop",texture);lens.setInputShader("video",texture);
                 lens.setInputShader("scene",new android.graphics.LinearGradient(0,0,1,1,0,0,android.graphics.Shader.TileMode.CLAMP));
-                lens.setFloatUniform("videoArea",0,0,0,0);lens.setFloatUniform("hasVideo",0f);
+                lens.setFloatUniform("videoBlur",0f);lens.setFloatUniform("videoArea",0,0,0,0);lens.setFloatUniform("hasVideo",0f);
                 lens.setFloatUniform("size",w*.72f,h*.8f);lens.setFloatUniform("density",u);
                 lens.setFloatUniform("radius",18*u);lens.setFloatUniform("opacity",menuOpacity()/100f);
             }else{

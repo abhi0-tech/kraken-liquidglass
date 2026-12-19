@@ -103,8 +103,13 @@ final class GlassShader {
     // YouTube can be dark while the Activity/PopupWindow configuration is light.
     // For a transparent content host, composite its untouched glyphs over glass.
     static final String PANEL_COMPOSITE =
-        "uniform shader scene; uniform shader backdrop; uniform shader video; uniform float4 videoArea; uniform float hasVideo; uniform float2 size; uniform float radius; uniform float density; uniform float dark; uniform float strengthScale; uniform float chromatic; uniform float opacity;\n"+
-        "half3 sampleBackdrop(float2 p){if(hasVideo>0.5&&p.x>=videoArea.x&&p.y>=videoArea.y&&p.x<videoArea.z&&p.y<videoArea.w)return video.eval(p).rgb;return backdrop.eval(p).rgb;}\n"+
+        "uniform shader scene; uniform shader backdrop; uniform shader video; uniform float videoBlur; uniform float4 videoArea; uniform float hasVideo; uniform float2 size; uniform float radius; uniform float density; uniform float dark; uniform float strengthScale; uniform float chromatic; uniform float opacity;\n"+
+        // Coordinates are panel pixels. BitmapShader maps them to the downsampled source.
+        "half3 videoSample(float2 p){return video.eval(clamp(p,videoArea.xy+0.5,videoArea.zw-0.5)).rgb;}\n"+
+        "half3 softVideo(float2 p){if(videoBlur<=0.0)return video.eval(p).rgb;float2 a=float2(videoBlur*0.78,0.0);float2 b=a.yx;\n"+
+        " half3 c=videoSample(p)*half(4.0); c+=(videoSample(p+a)+videoSample(p-a)+videoSample(p+b)+videoSample(p-b))*half(2.0);\n"+
+        " c+=videoSample(p+a+b)+videoSample(p+a-b)+videoSample(p-a+b)+videoSample(p-a-b);return c*half(0.0625);}\n"+
+        "half3 sampleBackdrop(float2 p){if(hasVideo>0.5&&p.x>=videoArea.x&&p.y>=videoArea.y&&p.x<videoArea.z&&p.y<videoArea.w)return softVideo(p);return backdrop.eval(p).rgb;}\n"+
         "float2 vote(float2 uv){half4 s=scene.eval(size*uv); float3 rgb=float3(s.rgb)/max(float(s.a),0.001); float lum=dot(rgb,float3(0.2126,0.7152,0.0722)); float neutral=1.0-smoothstep(0.08,0.20,max(rgb.r,max(rgb.g,rgb.b))-min(rgb.r,min(rgb.g,rgb.b))); return float2((1.0-smoothstep(0.09,0.33,lum)-smoothstep(0.67,0.92,lum))*float(s.a)*neutral,float(s.a));}\n"+
         "half4 main(float2 p){\n"+
         " half4 src=scene.eval(p); float3 rgb=float3(src.rgb)/max(float(src.a),0.001);\n"+

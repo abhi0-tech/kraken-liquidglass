@@ -562,12 +562,14 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         private long lastConfig=Long.MIN_VALUE;
         private int ox,oy,w,h;
         private long lastFrame,lastCapture;
+        private final Slide slide=new Slide();
+        private WeakReference<View> lastTab=new WeakReference<>(null);
         GlassOverlay(GlassController c){this.c=c;}
         void release(){prepared=false;scene.discardDisplayList();lens.discardDisplayList();icons.discardDisplayList();}
         void update(){
-            long now=SystemClock.uptimeMillis();
+            long now=android.view.animation.AnimationUtils.currentAnimationTimeMillis();
             boolean save=c.saving(),changed=save!=lastSaving;lastSaving=save;
-            float dt=lastFrame==0?0.016f:Math.max(0.001f,Math.min(0.05f,(now-lastFrame)/1000f));lastFrame=now;
+            float dt=lastFrame==0||now-lastFrame>50?1f/60f:Math.max(0f,Math.min(0.024f,(now-lastFrame)/1000f));lastFrame=now;
             // Pad in absolute pixels; all shader coordinates are already local to this padded
             // node. Set shader pad=0 and never give nodes negative positions.
             int pad=Math.round(Math.max(52*c.density,c.bounds.height()*0.90f));
@@ -590,6 +592,13 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             float l=Math.max(0,Math.min(1,lift.value));
             boolean moving=lift.moving(liftTarget)||(!save&&c.selectionPulse>0&&elapsed>=0&&elapsed<410);
             View selected=c.selectedTab();
+            if(!Float.isNaN(c.dragWindowX)){
+                int index=c.nearestTab(c.dragWindowX);
+                if(index>=0)selected=c.tabs().getChildAt(index);
+            }
+            if(selected!=null&&Float.isNaN(c.dragWindowX)&&lastTab.get()!=selected)lastTab=new WeakReference<>(selected);
+            if(selected==null&&lastTab.get()!=null&&lastTab.get().getParent()==c.tabs()&&lastTab.get().isShown())
+                selected=lastTab.get();
             if(selected!=null){
                 c.rect(selected,tab);
                 float slot=tab.width();
@@ -608,7 +617,14 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 if(changed){left.snap(center);right.snap(halfRest);}
                 // First-order easing follows the finger and settles without crossing
                 // the target. Width is driven only by the optical lift, not velocity.
-                left.step(center,c.pressed?42f:22f,dt);
+                if(c.dragging){
+                    left.step(center,52f,dt);
+                    slide.reset(left.value);
+                }else{
+                    if(!prepared||changed||moved&&Math.abs(width-slide.width)>c.density*24)slide.reset(center);
+                    slide.width=width;
+                    left.snap(slide.at(center,now));
+                }
                 float targetHalf=halfRest*(1+0.48f*l);
                 right.step(targetHalf,25f,dt);
                 float middle=left.value,half=Math.max(1f,right.value);
@@ -624,7 +640,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 moving|=left.moving(center)||right.moving(targetHalf);
             }else pill.setEmpty();
             boolean settled=wasMoving&&!moving;wasMoving=moving;
-            boolean capture=!prepared||moved||changed||now-lastCapture>=(save?110:(moving||c.pressed?110:42));
+            boolean capture=!prepared||moved||changed||settled||now-lastCapture>=(save?110:(moving||c.pressed?66:42));
             if(capture){
                 Canvas sc=scene.beginRecording(w,h);
                 try{
@@ -652,13 +668,13 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             shader.setFloatUniform("strengthScale",KrakenSettings.strength()/100f);
             shader.setFloatUniform("roundness",KrakenSettings.rounding()/100f);
             RenderEffect refr=RenderEffect.createRuntimeShaderEffect(shader,"scene");
-            float blur=KrakenSettings.blur()?KrakenSettings.blurAmount()*c.density:0f;
+            float blur=KrakenSettings.blur()?KrakenSettings.blurAmount():0f;
             if(blur>0&&blur!=lastBlur)blurEffect=RenderEffect.createBlurEffect(blur,blur,Shader.TileMode.CLAMP);
             lastBlur=blur;
             lens.setRenderEffect(blur>0?RenderEffect.createChainEffect(refr,blurEffect):refr);
             }
             // Reuse the native foreground recording while the optical spring is moving.
-            boolean redrawIcons=!prepared||moved||foregroundDirty||now-lastForeground>=180;
+            boolean redrawIcons=!prepared||moved||foregroundDirty||settled||(!moving&&now-lastForeground>=180);
             if(redrawIcons){
                 ViewGroup tabs=c.tabs();
                 Canvas ic=icons.beginRecording(w,h);
@@ -722,6 +738,22 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
     }
     /** Monotonic exponential easing. No inertial overshoot or rebound. */
+    // A tap starts at the last displayed center, including rapid retargets.
+    private static final class Slide {
+        float start,end,current=Float.NaN;
+        int width;
+        long began;
+        void reset(float x){start=end=current=x;began=0;}
+        float at(float target,long now){
+            if(Float.isNaN(current))reset(target);
+            if(Math.abs(target-end)>.5f){
+                start=current;end=target;began=now;
+            }else end=target;
+            float t=Math.max(0f,Math.min(1f,(now-began)/235f));
+            current=t>=1f?end:start+(end-start)*t*t*(3f-2f*t);
+            return current;
+        }
+    }
     private static final class Ease {
         float value=Float.NaN;
         void snap(float target){value=target;}
