@@ -94,6 +94,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         }
     }
     private boolean refreshLayer,hadFocus;
+    private WeakReference<View> pendingTab=new WeakReference<>(null);
+    private long nextSheetCheck;
     private int hostWidth,hostHeight;
     static void refreshAll() {
         for(WeakReference<GlassController> ref:INSTANCES.values()){
@@ -105,7 +107,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         if(!active)return;
         for(View v=tab;v!=null;){
             GlassController c=get(v);
-            if(c!=null){c.selected=new WeakReference<>(tab);if(!c.pressed&&SystemClock.uptimeMillis()-c.selectionPulse>500)c.dragWindowX=Float.NaN;if(c.glass!=null)c.glass.foregroundDirty=true;c.bar.postInvalidateOnAnimation();return;}
+            if(c!=null){c.selected=new WeakReference<>(tab);if(!c.pressed&&(c.pendingTab.get()==tab||SystemClock.uptimeMillis()-c.selectionPulse>900))c.dragWindowX=Float.NaN;if(c.glass!=null)c.glass.foregroundDirty=true;c.bar.postInvalidateOnAnimation();return;}
             ViewParent p=v.getParent();v=p instanceof View?(View)p:null;
         }
     }
@@ -151,11 +153,12 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         rect(target,tmp);dragWindowX=tmp.centerX();selectionPulse=SystemClock.uptimeMillis();
         PanelGlass.prioritizeNavigation(root);
         long token=++navigationId;
+        pendingTab=new WeakReference<>(target);
         // Dispatch on ACTION_UP. The lens has its own clock and never gates navigation.
         if(modal||!active||!bar.isAttachedToWindow())return;
         bar.postDelayed(()->{
             if(!pressed&&navigationId==token){dragWindowX=Float.NaN;bar.postInvalidateOnAnimation();}
-        },260);
+        },900);
         if(!target.isShown()||!target.isEnabled()||target.getParent()!=group)return;
         boolean clicked;
         try{clicked=target.callOnClick();}catch(RuntimeException e){Log.w("KrakenGlass","Tab listener failed",e);return;}
@@ -164,7 +167,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             // Fall back to the native tab's accessibility action only if no listener exists.
             clicked=target.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK,null);
         }
-        if(!clicked)dragWindowX=Float.NaN;
+        if(!clicked||target.isSelected())dragWindowX=Float.NaN;
         if(clicked){if(glass!=null)glass.foregroundDirty=true;bar.postInvalidateOnAnimation();}
     }
     private static boolean clickDescendant(View view){
@@ -401,8 +404,15 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             // External windows already handle stacking and touch interception.
             // Keep the underlying capsule and its native alpha intact.
             boolean external=PanelGlass.externalPopup(currentRoot);
-            boolean blocking=PanelGlass.shortsSheetOpen(currentRoot);
-            modal=(!external&&PanelGlass.inspect(currentRoot))||blocking;
+            long checkTime=SystemClock.uptimeMillis();
+            boolean switching=pressed||(selectionPulse>0&&checkTime-selectionPulse<410);
+            boolean blocking=false;
+            if(!switching||previousModal||external||shorts||currentRoot!=root||refreshLayer
+                    ||checkTime>=nextSheetCheck||PlayerClearance.isShorts(currentRoot,bar)){
+                blocking=PanelGlass.shortsSheetOpen(currentRoot);
+                modal=(!external&&PanelGlass.inspect(currentRoot))||blocking;
+                nextSheetCheck=checkTime+64;
+            }
             if(blocking){
                 // Release the decor overlay AND the actual PivotBar hit rectangle.
                 if(!parked){
@@ -553,6 +563,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     }
     private static void drawSafeBackdrop(Canvas canvas,View v){
         if(v instanceof android.view.SurfaceView||v instanceof android.view.TextureView)return;
+        if(canvas.quickReject(0f,0f,v.getWidth(),v.getHeight()))return;
         if(!containsVideo(v)){v.draw(canvas);return;}
         Drawable bg=v.getBackground();if(bg!=null)bg.draw(canvas);
         if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;
@@ -565,8 +576,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     }
     private static final class GlassOverlay extends Drawable {
         private final GlassController c;
-        private final RenderNode scene=new RenderNode("KrakenScene"),lens=new RenderNode("KrakenLens"),base=new RenderNode("KrakenBase"),glyphs=new RenderNode("KrakenGlyphs");
-        private final RuntimeShader shader=new RuntimeShader(GlassShader.LENS),baseShader=new RuntimeShader(GlassShader.BASE),glowShader=new RuntimeShader(GlassShader.GLOW);
+        private final RenderNode scene=new RenderNode("KrakenScene"),lens=new RenderNode("KrakenLens"),icons=new RenderNode("KrakenIcons"),glyphs=new RenderNode("KrakenGlyphs");
+        private final RuntimeShader shader=new RuntimeShader(GlassShader.CODE),iconShader=new RuntimeShader(GlassShader.ICONS),glowShader=new RuntimeShader(GlassShader.GLOW);
         private RenderEffect glowEffect;private float lastHalo=-1,lastGlowStrength=-1;
         private final Ease left=new Ease(),right=new Ease(),lift=new Ease();
         private float lastCenter=Float.NaN;
@@ -581,7 +592,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         private final Slide slide=new Slide();
         private WeakReference<View> lastTab=new WeakReference<>(null);
         GlassOverlay(GlassController c){this.c=c;}
-        void release(){prepared=false;scene.discardDisplayList();lens.discardDisplayList();base.discardDisplayList();glyphs.discardDisplayList();}
+        void release(){prepared=false;scene.discardDisplayList();lens.discardDisplayList();icons.discardDisplayList();glyphs.discardDisplayList();}
         void update(){
             long now=android.view.animation.AnimationUtils.currentAnimationTimeMillis();
             boolean save=c.saving(),changed=save!=lastSaving;lastSaving=save;
@@ -594,7 +605,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             boolean moved=x!=ox||y!=oy||width!=w||height!=h;
             ox=x;oy=y;w=width;h=height;
             if(moved||!prepared){
-                scene.setPosition(0,0,w,h);lens.setPosition(0,0,w,h);base.setPosition(0,0,w,h);glyphs.setPosition(0,0,w,h);
+                scene.setPosition(0,0,w,h);lens.setPosition(0,0,w,h);icons.setPosition(0,0,w,h);glyphs.setPosition(0,0,w,h);
                 setBounds(ox-c.rootXY[0],oy-c.rootXY[1],ox-c.rootXY[0]+w,oy-c.rootXY[1]+h);
             }
             capsule.set(c.bounds);capsule.offset(-ox,-oy);
@@ -609,8 +620,15 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             boolean moving=lift.moving(liftTarget)||(!save&&c.selectionPulse>0&&elapsed>=0&&elapsed<410);
             View selected=c.selectedTab();
             if(!Float.isNaN(c.dragWindowX)){
-                int index=c.dragging?c.lastDragTab:c.nearestTab(c.dragWindowX);
-                if(index>=0&&index<c.tabs().getChildCount())selected=c.tabs().getChildAt(index);
+                ViewGroup group=c.tabs();
+                View pending=c.pendingTab.get();
+                if(!c.pressed&&pending!=null&&pending.getParent()==group&&pending.isShown()){
+                    selected=pending;
+                    if(pending.isSelected())c.dragWindowX=Float.NaN;
+                }else{
+                    int index=c.dragging?c.lastDragTab:c.nearestTab(c.dragWindowX);
+                    if(index>=0&&index<group.getChildCount())selected=group.getChildAt(index);
+                }
             }
             if(selected!=null&&Float.isNaN(c.dragWindowX)&&lastTab.get()!=selected)lastTab=new WeakReference<>(selected);
             if(selected==null&&lastTab.get()!=null&&lastTab.get().getParent()==c.tabs()&&lastTab.get().isShown())
@@ -634,7 +652,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 // First-order easing follows the finger and settles without crossing
                 // the target. Width is driven only by the optical lift, not velocity.
                 if(c.dragging){
-                    left.step(center,52f,dt);
+                    left.step(center,85f,dt);
                     slide.reset(left.value);
                 }else{
                     if(!prepared||changed||moved&&Math.abs(width-slide.width)>c.density*24)slide.reset(center);
@@ -657,8 +675,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 moving|=left.moving(center)||right.moving(targetHalf);
             }else pill.setEmpty();
             boolean settled=wasMoving&&!moving;wasMoving=moving;
-            boolean crossing=selected!=null&&(left.moving(slide.end)||c.dragging);
-            boolean capture=!prepared||moved||changed||settled||(now-lastCapture>=(crossing?145:save?110:(moving||c.pressed?80:42)));
+            boolean crossing=selected!=null&&left.moving(slide.end)&&!c.dragging;
+            boolean capture=!prepared||moved||changed||settled||(!crossing&&now-lastCapture>=(save?110:(moving||c.pressed?120:42)));
             if(capture){
                 Canvas sc=scene.beginRecording(w,h);
                 try{
@@ -669,8 +687,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                     }else c.drawBehind(sc,c.bar,ox,oy,w,h);
                 }
                 finally{scene.endRecording();}
-                Canvas bc=base.beginRecording(w,h);
-                try{bc.drawRenderNode(scene);}finally{base.endRecording();}
+                Canvas lc=lens.beginRecording(w,h);
+                try{lc.drawRenderNode(scene);}finally{lens.endRecording();}
                 lastCapture=now;
             }
             long cfg=KrakenSettings.strength()+1000L*KrakenSettings.rounding()+1000000L*KrakenSettings.blurAmount()
@@ -680,22 +698,11 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             shader.setFloatUniform("bounds",capsule.left,capsule.top,capsule.right,capsule.bottom);
             shader.setFloatUniform("pill",pill.left,pill.top,pill.right,pill.bottom);
             shader.setFloatUniform("dark",c.dark()?1f:0f);shader.setFloatUniform("lift",l);
-
-            shader.setFloatUniform("frost",save?1f:0f);
+            shader.setFloatUniform("tintAmount",KrakenSettings.navbarTint()/100f);
+            shader.setFloatUniform("pad",0f);shader.setFloatUniform("frost",save?1f:0f);
             shader.setFloatUniform("chromatic",KrakenSettings.chromatic()&&!save?1f:0f);
             shader.setFloatUniform("strengthScale",KrakenSettings.strength()/100f);
             shader.setFloatUniform("roundness",KrakenSettings.rounding()/100f);
-            if(configChanged||!prepared||moved){
-                baseShader.setFloatUniform("bounds",capsule.left,capsule.top,capsule.right,capsule.bottom);
-                baseShader.setFloatUniform("tintAmount",KrakenSettings.navbarTint()/100f);
-                baseShader.setFloatUniform("pad",0f);baseShader.setFloatUniform("lift",0f);
-                baseShader.setFloatUniform("dark",c.dark()?1f:0f);
-                baseShader.setFloatUniform("frost",save?1f:0f);
-                baseShader.setFloatUniform("chromatic",KrakenSettings.chromatic()&&!save?1f:0f);
-                baseShader.setFloatUniform("strengthScale",KrakenSettings.strength()/100f);
-                baseShader.setFloatUniform("roundness",KrakenSettings.rounding()/100f);
-                base.setRenderEffect(RenderEffect.createRuntimeShaderEffect(baseShader,"scene"));
-            }
             RenderEffect refr=RenderEffect.createRuntimeShaderEffect(shader,"scene");
             float blur=KrakenSettings.blur()?KrakenSettings.blurAmount():0f;
             if(blur>0&&blur!=lastBlur)blurEffect=RenderEffect.createBlurEffect(blur,blur,Shader.TileMode.CLAMP);
@@ -718,11 +725,12 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                     }
                 }
                 finally{glyphs.endRecording();}
-
+                Canvas composite=icons.beginRecording(w,h);
+                try{composite.drawRenderNode(glyphs);}finally{icons.endRecording();}
                 foregroundDirty=false;lastForeground=now;
             }
-            if(!prepared||moved||configChanged||redrawIcons){
-                RenderEffect glow=null;
+            if(!prepared||moved||moving||settled||configChanged||redrawIcons){
+                RenderEffect glow=null,warp=null;
                 if(KrakenSettings.glow()){
                     float halo=Math.max(0.65f,c.density*(c.dark()?0.75f:0.70f));
                     float glowStrength=c.dark()?0.46f:0.19f;
@@ -733,12 +741,17 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                     }
                     glow=glowEffect;
                 }
-                glyphs.setRenderEffect(glow);
-            }
-            if(!prepared||moved||redrawIcons||capture||configChanged){
-                Canvas composite=lens.beginRecording(w,h);
-                try{composite.drawRenderNode(base);composite.drawRenderNode(glyphs);}
-                finally{lens.endRecording();}
+                if(!save&&l>0.002f&&!pill.isEmpty()){
+                    iconShader.setFloatUniform("pill",pill.left,pill.top,pill.right,pill.bottom);
+                    iconShader.setFloatUniform("lift",l);iconShader.setFloatUniform("pad",0f);
+                    iconShader.setFloatUniform("chromatic",KrakenSettings.chromatic()?1f:0f);
+                    iconShader.setFloatUniform("strengthScale",KrakenSettings.strength()/100f);
+                    iconShader.setFloatUniform("roundness",KrakenSettings.rounding()/100f);
+                    warp=RenderEffect.createRuntimeShaderEffect(iconShader,"scene");
+                }
+                // Cache the glow with the native artwork. Only the lens transform changes per frame.
+                if(redrawIcons||configChanged||moved||!prepared)glyphs.setRenderEffect(glow);
+                icons.setRenderEffect(warp);
             }
             prepared=true;
             if(moving)c.bar.postInvalidateOnAnimation();
@@ -755,7 +768,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                     canvas.drawRect(0,Math.max(0,top),c.root.getWidth(),c.root.getHeight(),black);
                 }
                 canvas.translate(getBounds().left,getBounds().top);
-                canvas.drawRenderNode(lens);
+                canvas.drawRenderNode(lens);canvas.drawRenderNode(icons);
             }catch(RuntimeException|LinkageError e){c.fail(e);}
             finally{canvas.restoreToCount(saved);}
         }
@@ -774,12 +787,12 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         float at(float target,long now){
             if(Float.isNaN(current))reset(target);
             if(Math.abs(target-end)>.5f){
-                start=current;elapsed=0;previous=now;
+                start=current;elapsed=0;previous=now-8;
             }
             end=target;
             // A delayed traversal must not skip the remainder of the slide.
             long step=Math.max(0L,now-previous);
-            elapsed+=step<=24?step:Math.min(38L,24+(step-24)/4);
+            elapsed+=Math.min(20L,step);
             previous=now;
             float t=Math.min(1f,elapsed/(float)DURATION);
             current=t>=1f?end:start+(end-start)*t*t*(3f-2f*t);

@@ -341,7 +341,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     }
     static void prioritizeNavigation(View root){
         Backdrop b=backdrops.get(root);
-        if(b!=null)b.navigationUntil=SystemClock.uptimeMillis()+240;
+        if(b!=null)b.navigationUntil=SystemClock.uptimeMillis()+420;
     }
     static boolean externalPopup(View root){
         Backdrop b=backdrops.get(root);
