@@ -37,6 +37,8 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         Context app=context.getApplicationContext();
         if (prefs==null) {
             prefs=app.getSharedPreferences("kraken_liquid_glass",Context.MODE_PRIVATE);
+            for(String key:new String[]{"strength","menu_strength"})
+                if(prefs.getInt(key,100)>100)prefs.edit().putInt(key,100).apply();
             // Upgrade only the previous default, retaining manually adjusted values.
             if(!prefs.getBoolean("menu_v046",false)){
                 SharedPreferences.Editor edit=prefs.edit().putBoolean("menu_v046",true);
@@ -86,7 +88,14 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         Activity activity=fragment.getActivity(); if(activity==null)return;
         PreferenceScreen page=fragment.getPreferenceManager().createPreferenceScreen(activity);
         page.setKey(KEY);page.setTitle("Kraken Liquid Glass");
-        page.setSummary("Floating navigation, optical effects and gestures");
+        // Match the native Morphe single-line row, including its icon column.
+        for(int i=0;i<screen.getPreferenceCount();i++){
+            Preference sibling=screen.getPreference(i);
+            if(sibling.getIcon()!=null&&!(sibling instanceof PreferenceCategory)&&sibling.getLayoutResource()!=0){
+                page.setLayoutResource(sibling.getLayoutResource());break;
+            }
+        }
+        page.setIconSpaceReserved(true);
         page.setIcon(new GlassIcon(activity));
         page.setOrder(Integer.MAX_VALUE-100);
         screen.addPreference(page);
@@ -110,11 +119,13 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         if(oldTitle!=null)oldTitle.setVisibility(View.GONE);
         if(content instanceof android.widget.FrameLayout){
             android.widget.FrameLayout frame=(android.widget.FrameLayout)content;
-            int height=dp(activity,60);
+            int height=dp(activity,56);
+            int previewHeight=android.os.Build.VERSION.SDK_INT>=33?
+                Math.min(dp(activity,126),activity.getResources().getDisplayMetrics().heightPixels/5):0;
             for(int i=0;i<frame.getChildCount();i++){
                 View child=frame.getChildAt(i);
                 android.widget.FrameLayout.LayoutParams lp=(android.widget.FrameLayout.LayoutParams)child.getLayoutParams();
-                lp.topMargin+=height;child.setLayoutParams(lp);
+                lp.topMargin+=height+previewHeight;child.setLayoutParams(lp);
             }
             LinearLayout header=new LinearLayout(activity);
             header.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -132,6 +143,15 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
             header.addView(back,dp(activity,52),dp(activity,52));
             title.setPaddingRelative(dp(activity,10),0,0,0);
             header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+            if(previewHeight>0){
+                Preview preview=new Preview(activity,"kraken_section_menus".equals(page.getKey()));
+                android.widget.FrameLayout.LayoutParams pl=new android.widget.FrameLayout.LayoutParams(-1,previewHeight-dp(activity,8));
+                pl.setMargins(dp(activity,16),height,dp(activity,16),0);
+                preview.setOutlineProvider(new android.view.ViewOutlineProvider(){
+                    public void getOutline(View v,android.graphics.Outline o){o.setRoundRect(0,0,v.getWidth(),v.getHeight(),dp(activity,16));}
+                });
+                preview.setClipToOutline(true);frame.addView(preview,pl);
+            }
             frame.addView(header,new android.widget.FrameLayout.LayoutParams(-1,height,android.view.Gravity.TOP));
         }else dialog.setTitle(page.getTitle());
         final int left=content.getPaddingLeft(),top=content.getPaddingTop(),right=content.getPaddingRight(),bottom=content.getPaddingBottom();
@@ -156,7 +176,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
     }
     private static PreferenceScreen subpage(PreferenceScreen parent, Activity a,String key,String title,String summary){
         PreferenceScreen child=parent.getPreferenceManager().createPreferenceScreen(a);
-        child.setIcon(new Mark(a,key));child.setKey("kraken_section_"+key);child.setTitle(title);child.setSummary(summary);parent.addPreference(child);
+        child.setIcon("optics".equals(key)?new GlassIcon(a):new Mark(a,key));child.setKey("kraken_section_"+key);child.setTitle(title);child.setSummary(summary);parent.addPreference(child);
         child.setOnPreferenceClickListener(p->{
             View decor=a.getWindow().getDecorView();
             decor.post(()->insetPage(child,a));decor.postDelayed(()->insetPage(child,a),120);return false;
@@ -178,7 +198,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         toggle(gesture,a,"Slide to change tabs","slide",true).setSummary("Drag the active lens across tabs");
         PreferenceScreen optics=subpage(page,a,"optics","Navbar glass","Refraction, color split and icon readability");
         PreferenceCategory lens=category(optics,a,"Lens");
-        slider(lens,a,"Refraction strength","%",0,150,"strength",100);
+        slider(lens,a,"Refraction strength","%",0,100,"strength",100);
         toggle(lens,a,"Chromatic aberration","chromatic",true).setSummary("Separate colors at curved glass edges");
         toggle(lens,a,"Icon contrast glow","glow",true).setSummary("Keep icons readable over bright content");
         PreferenceCategory backdrop=category(optics,a,"Backdrop");
@@ -191,7 +211,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         PreferenceCategory menuOptics=category(menus,a,"Menu appearance");
         slider(menuOptics,a,"Menu blur"," px",0,32,"menu_blur_px",3);
         slider(menuOptics,a,"Menu surface opacity","%",20,85,"menu_opacity",30);
-        slider(menuOptics,a,"Menu refraction","%",0,150,"menu_strength",100);
+        slider(menuOptics,a,"Menu refraction","%",0,100,"menu_strength",100);
         Runnable update=()->{navigation.setEnabled(enabled());optics.setEnabled(enabled());menus.setEnabled(enabled());amount.setEnabled(enabled()&&blur());menuOptics.setEnabled(enabled()&&panels());};
         master.setOnPreferenceChangeListener((p,v)->{set("enabled",(Boolean)v);update.run();return true;});
         blur.setOnPreferenceChangeListener((p,v)->{set("blur",(Boolean)v);update.run();return true;});
@@ -206,6 +226,16 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
                     boolean on=enabled();prefs.edit().clear().putBoolean("enabled",on).apply();changed();populate(page,a);
                 }).show();return true;
         });maintenance.addPreference(reset);
+        PreferenceCategory about=category(page,a,"About");
+        Preference version=new Preference(a);version.setTitle("Version");version.setSummary("0.4.14");
+        version.setIcon(new GlassIcon(a));version.setSelectable(false);about.addPreference(version);
+        Preference github=new Preference(a);github.setTitle("GitHub");github.setIcon(new Mark(a,"link"));
+        github.setOnPreferenceClickListener(p->{
+            try{a.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse("https://github.com/abhi0-tech/kraken-liquidglass")));}
+            catch(android.content.ActivityNotFoundException e){android.widget.Toast.makeText(a,"No browser available",android.widget.Toast.LENGTH_SHORT).show();}
+            return true;
+        });about.addPreference(github);
     }
     private static PreferenceCategory category(PreferenceScreen screen,Context c,String title){
         PreferenceCategory category=new PreferenceCategory(c);category.setTitle(title);screen.addPreference(category);return category;
@@ -249,6 +279,113 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         }
     }
     /** Theme-tinted vector stencil, matching design/kraken-settings.svg. */
+    /** A self-contained scene. Never capture the settings window or the user's feed. */
+    private static final class Preview extends View implements SharedPreferences.OnSharedPreferenceChangeListener {
+        final boolean menu;
+        final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+        final String[] labels={"Home","Shorts","You"};
+        final boolean dark;
+        android.graphics.RuntimeShader lens;
+        PanelGlass.Frame scene;
+        android.graphics.BitmapShader texture;
+        int lastBlur=-1;
+        float selected=0,goal=0;
+        Preview(Context context,boolean menus){
+            super(context);menu=menus;
+            dark=android.graphics.Color.red(new TextView(context).getCurrentTextColor())>140;
+            setContentDescription(menu?"Menu preview":"Navigation preview. Tap to change tabs.");
+            if(!menu)setOnClickListener(v->{goal=(goal+1)%3;invalidate();});
+        }
+        @Override protected void onAttachedToWindow(){super.onAttachedToWindow();prefs.registerOnSharedPreferenceChangeListener(this);}
+        @Override protected void onDetachedFromWindow(){prefs.unregisterOnSharedPreferenceChangeListener(this);super.onDetachedFromWindow();}
+        public void onSharedPreferenceChanged(SharedPreferences p,String key){postInvalidateOnAnimation();}
+        @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
+            if(w<2||h<2)return;
+            float scale=Math.min(1f,340f/w);
+            android.graphics.Bitmap b=android.graphics.Bitmap.createBitmap(Math.round(w*scale),Math.max(1,Math.round(h*scale)),android.graphics.Bitmap.Config.ARGB_8888);
+            Canvas c=new Canvas(b);
+            float x=b.getWidth(),y=b.getHeight();
+            paint.reset();paint.setAntiAlias(true);
+            paint.setShader(new android.graphics.LinearGradient(0,0,x,y,new int[]{0xff143157,0xff527baf,0xffd8b4a0},null,android.graphics.Shader.TileMode.CLAMP));
+            c.drawPaint(paint);paint.setShader(null);
+            paint.setColor(0xfff7c78c);c.drawCircle(.73f*x,.35f*y,.28f*y,paint);
+            for(int i=0;i<4;i++){
+                paint.setColor(new int[]{0xff628ea1,0xff356780,0xff24445f,0xff122a47}[i]);
+                android.graphics.Path hill=new android.graphics.Path();
+                hill.moveTo(0,y);
+                for(int j=0;j<=80;j++)hill.lineTo(x*j/80,y*(float)(.44+.135*i+.155*Math.cos(j*.082+i*1.9)));
+                hill.lineTo(x,y);hill.close();c.drawPath(hill,paint);
+            }
+            scene=new PanelGlass.Frame(b,0,0,w,h);lastBlur=-1;
+        }
+        private void render(Canvas c,float w,float h,float u){
+            if(lens==null)lens=new android.graphics.RuntimeShader(menu?GlassShader.PANEL_COMPOSITE:GlassShader.CODE);
+            int blurPx=menu?menuBlur():blur()?Math.round(blurAmount()*u):0;
+            if(lastBlur!=blurPx){
+                android.graphics.Bitmap image=scene.blurred(blurPx);
+                android.graphics.Shader.TileMode clamp=android.graphics.Shader.TileMode.CLAMP;
+                texture=new android.graphics.BitmapShader(image,clamp,clamp);
+                android.graphics.Matrix m=new android.graphics.Matrix();m.setScale(w/image.getWidth(),h/image.getHeight());texture.setLocalMatrix(m);
+                lastBlur=blurPx;
+            }
+            lens.setFloatUniform("dark",dark?1f:0f);
+            lens.setFloatUniform("strengthScale",(menu?menuStrength():strength())/100f);
+            lens.setFloatUniform("chromatic",chromatic()?1f:0f);
+            float bw=w*width()/100f,bh=54*u*size()/100f;
+            float left=(w-bw)/2,top=h-bh-(gap()+4)*u,cell=bw/3;
+            float center=left+cell*(selected+.5f);
+            if(menu){
+                android.graphics.Matrix m=new android.graphics.Matrix();
+                m.setScale(w/scene.bitmap.getWidth(),h/scene.bitmap.getHeight());m.postTranslate(-w*.14f,-h*.1f);texture.setLocalMatrix(m);
+                lens.setInputShader("backdrop",texture);lens.setInputShader("video",texture);
+                lens.setInputShader("scene",new android.graphics.LinearGradient(0,0,1,1,0,0,android.graphics.Shader.TileMode.CLAMP));
+                lens.setFloatUniform("videoArea",0,0,0,0);lens.setFloatUniform("hasVideo",0f);
+                lens.setFloatUniform("size",w*.72f,h*.8f);lens.setFloatUniform("density",u);
+                lens.setFloatUniform("radius",18*u);lens.setFloatUniform("opacity",menuOpacity()/100f);
+            }else{
+                lens.setInputShader("scene",texture);lens.setFloatUniform("bounds",left,top,left+bw,top+bh);
+                lens.setFloatUniform("pill",center-cell*.44f,top+2*u,center+cell*.44f,top+bh-2*u);
+                lens.setFloatUniform("roundness",rounding()/100f);lens.setFloatUniform("pad",0f);
+                lens.setFloatUniform("lift",Math.min(1f,Math.abs(goal-selected)*2));
+                lens.setFloatUniform("frost",0f);lens.setFloatUniform("tintAmount",navbarTint()/100f);
+            }
+            paint.setShader(lens);paint.setColor(0xffffffff);
+            if(menu)c.translate(w*.14f,h*.1f);
+            if(enabled()&&(!menu||panels()))c.drawRect(0,0,menu?w*.72f:w,menu?h*.8f:h,paint);
+            else{
+                paint.setShader(null);paint.setColor(dark?0xff181818:0xfffafafa);
+                if(menu)c.drawRoundRect(0,0,w*.72f,h*.8f,16*u,16*u,paint);
+                else c.drawRect(0,top,w,h,paint);
+            }
+            paint.setShader(null);paint.setColor(dark?0xffffffff:0xff15171a);
+            paint.setTextSize((menu?14:11)*u);paint.setTextAlign(menu?Paint.Align.LEFT:Paint.Align.CENTER);
+            if(menu){
+                c.drawText("Playback speed",18*u,h*.31f,paint);
+                c.drawText("Quality",18*u,h*.62f,paint);
+                paint.setTextAlign(Paint.Align.RIGHT);c.drawText("1×",w*.72f-18*u,h*.31f,paint);c.drawText("1080p",w*.72f-18*u,h*.62f,paint);
+            }else{
+                if(glow())paint.setShadowLayer(2*u,0,0,dark?0xff000000:0xffffffff);
+                for(int i=0;i<3;i++){
+                    float x=left+cell*(i+.5f);
+                    paint.setStyle(i==Math.round(selected)?Paint.Style.FILL:Paint.Style.STROKE);paint.setStrokeWidth(1.6f*u);
+                    c.drawRoundRect(x-7*u,top+bh*.18f,x+7*u,top+bh*.49f,(i+1)*2.5f*u,(i+1)*2.5f*u,paint);
+                    paint.setStyle(Paint.Style.FILL);c.drawText(labels[i],x,top+bh*.83f,paint);
+                }
+            }
+        }
+        @Override protected void onDraw(Canvas c){
+            if(scene==null)return;
+            float w=getWidth(),h=getHeight(),u=Math.min(h/114f,w/310f);
+            paint.reset();paint.setAntiAlias(true);paint.setFilterBitmap(true);
+            c.drawBitmap(scene.bitmap,null,new RectF(0,0,w,h),paint);
+            selected+=slide()?(goal-selected)*.22f:goal-selected;
+            if(Math.abs(goal-selected)>.005f)postInvalidateOnAnimation();else selected=goal;
+            int save=c.save();
+            try{render(c,w,h,u);}catch(RuntimeException e){
+                paint.reset();paint.setColor(0xffffffff);paint.setTextSize(14*u);c.drawText("Preview unavailable",16*u,h/2,paint);
+            }finally{c.restoreToCount(save);}
+        }
+    }
     private static final class Mark extends Drawable{
         final int size;final String key;final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
         Mark(Context c,String key){
@@ -266,6 +403,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
             int save=c.save();c.translate(getBounds().left,getBounds().top);
             c.scale(getBounds().width()/24f,getBounds().height()/24f);
             switch(key){
+                case "link":c.drawLine(5,19,19,5,pen);c.drawLine(9,5,19,5,pen);c.drawLine(19,5,19,15,pen);break;
                 case "back":c.drawLine(4,12,20,12,pen);c.drawLine(4,12,11,5,pen);c.drawLine(4,12,11,19,pen);break;
                 case "enabled":c.drawArc(4,4,20,20,-55,290,false,pen);c.drawLine(12,2,12,11,pen);break;
                 case "navigation":case "slide":
@@ -303,9 +441,11 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
             int save=canvas.save();
             canvas.translate(bounds.exactCenterX()-12*scale,bounds.exactCenterY()-12*scale);
             canvas.scale(scale,scale);
-            canvas.drawRoundRect(2,7,22,17,5,5,paint);
-            canvas.drawRoundRect(4.5f,9.5f,13,14.5f,2.5f,2.5f,paint);
-            canvas.drawLine(16,12,19,12,paint);
+            canvas.drawCircle(12,12,9.6f,paint);
+            canvas.drawArc(5.7f,5.7f,18.3f,18.3f,193,65,false,paint);
+            canvas.drawArc(4.8f,4.8f,19.2f,19.2f,26,39,false,paint);
+            paint.setStyle(Paint.Style.FILL);canvas.drawCircle(14.5f,6.5f,1.15f,paint);
+            paint.setStyle(Paint.Style.STROKE);
             canvas.restoreToCount(save);
         }
         @Override public void setAlpha(int a){paint.setAlpha(a);invalidateSelf();}
