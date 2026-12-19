@@ -105,7 +105,35 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         Window window=dialog.getWindow();if(window==null)return;
         View content=window.findViewById(android.R.id.content);
         if(content==null||insetPages.containsKey(content))return;
-        insetPages.put(content,true);dialog.setTitle(page.getTitle());
+        insetPages.put(content,true);
+        View oldTitle=window.findViewById(android.R.id.title);
+        if(oldTitle!=null)oldTitle.setVisibility(View.GONE);
+        if(content instanceof android.widget.FrameLayout){
+            android.widget.FrameLayout frame=(android.widget.FrameLayout)content;
+            int height=dp(activity,60);
+            for(int i=0;i<frame.getChildCount();i++){
+                View child=frame.getChildAt(i);
+                android.widget.FrameLayout.LayoutParams lp=(android.widget.FrameLayout.LayoutParams)child.getLayoutParams();
+                lp.topMargin+=height;child.setLayoutParams(lp);
+            }
+            LinearLayout header=new LinearLayout(activity);
+            header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            header.setPaddingRelative(dp(activity,4),0,dp(activity,16),0);
+            TextView title=new TextView(activity);
+            title.setText(page.getTitle());title.setTextSize(21);
+            title.setSingleLine(true);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            title.setAccessibilityHeading(true);
+            android.widget.ImageButton back=new android.widget.ImageButton(activity);
+            back.setImageDrawable(new Mark(activity,"back"));
+            back.setContentDescription("Back");back.setOnClickListener(v->dialog.dismiss());
+            android.util.TypedValue ripple=new android.util.TypedValue();
+            if(activity.getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless,ripple,true))
+                back.setBackgroundResource(ripple.resourceId);
+            header.addView(back,dp(activity,52),dp(activity,52));
+            title.setPaddingRelative(dp(activity,10),0,0,0);
+            header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+            frame.addView(header,new android.widget.FrameLayout.LayoutParams(-1,height,android.view.Gravity.TOP));
+        }else dialog.setTitle(page.getTitle());
         final int left=content.getPaddingLeft(),top=content.getPaddingTop(),right=content.getPaddingRight(),bottom=content.getPaddingBottom();
         final int[] loc=new int[2];
         java.util.function.BiConsumer<View,WindowInsets> apply=(v,insets)->{
@@ -128,7 +156,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
     }
     private static PreferenceScreen subpage(PreferenceScreen parent, Activity a,String key,String title,String summary){
         PreferenceScreen child=parent.getPreferenceManager().createPreferenceScreen(a);
-        child.setKey("kraken_section_"+key);child.setTitle(title);child.setSummary(summary);parent.addPreference(child);
+        child.setIcon(new Mark(a,key));child.setKey("kraken_section_"+key);child.setTitle(title);child.setSummary(summary);parent.addPreference(child);
         child.setOnPreferenceClickListener(p->{
             View decor=a.getWindow().getDecorView();
             decor.post(()->insetPage(child,a));decor.postDelayed(()->insetPage(child,a),120);return false;
@@ -170,7 +198,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         panels.setOnPreferenceChangeListener((p,v)->{set("panels",(Boolean)v);update.run();return true;});
         update.run();
         PreferenceCategory maintenance=category(page,a,"Maintenance");
-        Preference reset=new Preference(a);reset.setTitle("Reset customizations");
+        Preference reset=new Preference(a);reset.setIcon(new Mark(a,"reset"));reset.setTitle("Reset customizations");
         reset.setSummary("Restore defaults without disabling Liquid Glass");
         reset.setOnPreferenceClickListener(p->{
             new android.app.AlertDialog.Builder(a).setTitle("Reset Liquid Glass settings?").setMessage("Your custom sizes, effects and menu settings will return to their defaults.")
@@ -184,7 +212,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
     }
     private static SwitchPreference toggle(android.preference.PreferenceGroup group,Context c,String title,String key,boolean fallback){
         SwitchPreference p=new SwitchPreference(c);p.setTitle(title);p.setKey("kraken_"+key);p.setPersistent(false);
-        p.setChecked(bool(key,fallback));
+        p.setIcon(new Mark(c,key));p.setChecked(bool(key,fallback));
         p.setOnPreferenceChangeListener((pref,v)->{set(key,(Boolean)v);return true;});
         group.addPreference(p);return p;
     }
@@ -221,6 +249,38 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         }
     }
     /** Theme-tinted vector stencil, matching design/kraken-settings.svg. */
+    private static final class Mark extends Drawable{
+        final int size;final String key;final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
+        Mark(Context c,String key){
+            size=dp(c,24);this.key=key;
+            pen.setColor(new TextView(c).getCurrentTextColor());pen.setStrokeWidth(1.8f);
+            pen.setStyle(Paint.Style.STROKE);pen.setStrokeCap(Paint.Cap.ROUND);
+            setAutoMirrored(true);
+        }
+        public int getIntrinsicWidth(){return size;}
+        public int getIntrinsicHeight(){return size;}
+        public int getOpacity(){return PixelFormat.TRANSLUCENT;}
+        public void setAlpha(int a){pen.setAlpha(a);invalidateSelf();}
+        public void setColorFilter(ColorFilter f){pen.setColorFilter(f);invalidateSelf();}
+        public void draw(Canvas c){
+            int save=c.save();c.translate(getBounds().left,getBounds().top);
+            c.scale(getBounds().width()/24f,getBounds().height()/24f);
+            switch(key){
+                case "back":c.drawLine(4,12,20,12,pen);c.drawLine(4,12,11,5,pen);c.drawLine(4,12,11,19,pen);break;
+                case "enabled":c.drawArc(4,4,20,20,-55,290,false,pen);c.drawLine(12,2,12,11,pen);break;
+                case "navigation":case "slide":
+                    c.drawRoundRect(1,7,23,17,5,5,pen);c.drawCircle(7,12,2.4f,pen);c.drawPoint(14,12,pen);c.drawPoint(18,12,pen);break;
+                case "menus":case "panels":
+                    c.drawRoundRect(3,4,21,20,3,3,pen);c.drawLine(7,9,17,9,pen);c.drawLine(7,14,14,14,pen);break;
+                case "reset":c.drawArc(4,4,20,20,210,285,false,pen);c.drawLine(4,4,4,10,pen);c.drawLine(4,10,10,10,pen);break;
+                case "chromatic":c.drawCircle(9,12,6,pen);c.drawCircle(15,12,6,pen);break;
+                case "glow":c.drawCircle(12,12,5,pen);for(int i=0;i<8;i++){c.drawLine(12,2,12,4,pen);c.rotate(45,12,12);}break;
+                case "blur":for(int i=5;i<=19;i+=7)for(int j=5;j<=19;j+=7)c.drawCircle(i,j,1,pen);break;
+                default:c.drawCircle(12,12,9,pen);c.drawArc(7,7,17,17,190,80,false,pen);
+            }
+            c.restoreToCount(save);
+        }
+    }
     private static final class GlassIcon extends Drawable{
         final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);final int size;
         GlassIcon(Context c){

@@ -224,7 +224,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     }
     @Override public void onViewDetachedFromWindow(View v){
         if(observer!=null&&observer.isAlive())observer.removeOnPreDrawListener(this);
-        observer=null;restore();
+        observer=null;unpark();modal=false;failed=false;retries=0;restore();
     }
     private boolean saving(){return power!=null&&power.isPowerSaveMode();}
     private boolean navigationDark;
@@ -232,7 +232,12 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     private ViewGroup tabs(){
         if(!(bar instanceof ViewGroup))return null;
         ViewGroup g=(ViewGroup)bar;
-        return g.getChildCount()==1&&g.getChildAt(0) instanceof android.widget.LinearLayout?(ViewGroup)g.getChildAt(0):null;
+        for(int i=0;i<g.getChildCount();i++){
+            View child=g.getChildAt(i);
+            if(child instanceof android.widget.LinearLayout&&child.getVisibility()==View.VISIBLE
+                &&((ViewGroup)child).getChildCount()>=2)return (ViewGroup)child;
+        }
+        return null;
     }
     private boolean eligible(){
         if(!KrakenSettings.enabled()||!bar.isShown()||!bar.isHardwareAccelerated()
@@ -343,10 +348,17 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                    tabUnion.right,tabUnion.bottom+opticalPadding);
         return bounds.width()>bounds.height()*2&&bounds.height()>8;
     }
+    private boolean parked;
+    private float parkedY,originalY;
+    private int retries;
+    private void unpark(){
+        if(parked&&Math.abs(bar.getTranslationY()-parkedY)<1f)bar.setTranslationY(originalY);
+        parked=false;
+    }
     @Override public boolean onPreDraw(){
         if(failed)return true;
         try{
-            if(!KrakenSettings.enabled()){modal=false;restore();return true;}
+            if(!KrakenSettings.enabled()){modal=false;unpark();restore();return true;}
             boolean previousModal=modal;
             View currentRoot=bar.getRootView();
             // External windows already handle stacking and touch interception.
@@ -354,6 +366,20 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             boolean external=PanelGlass.externalPopup(currentRoot);
             boolean blocking=PanelGlass.shortsSheetOpen(currentRoot);
             modal=(!external&&PanelGlass.inspect(currentRoot))||blocking;
+            if(blocking){
+                // Release the decor overlay AND the actual PivotBar hit rectangle.
+                if(!parked){
+                    restore();
+                    originalY=bar.getTranslationY();
+                    parked=true;
+                }
+                parkedY=currentRoot.getHeight()+bar.getHeight()+Math.max(0f,originalY);
+                if(bar.getTranslationY()!=parkedY)bar.setTranslationY(parkedY);
+                recoverShorts=savedRoot.get()==currentRoot&&lastShortsBar!=0;
+                recoveryUntil=SystemClock.uptimeMillis()+3000;
+                retryVisibility();return true;
+            }
+            unpark();
             if(!modal&&external&&active&&glass!=null&&glass.prepared&&bar.isShown()){
                 pressed=false;dragging=false;dragWindowX=Float.NaN;shieldOwned=false;
                 if(shield!=null)shield.setVisibility(View.INVISIBLE);
@@ -383,7 +409,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(modal){
                 // Give the native sheet ownership of visibility during its transition.
                 if(!previousModal){
-                    recoverShorts=(blocking&&savedRoot.get()==currentRoot)||recent||recoverShorts&&now<recoveryUntil;
+                    recoverShorts=recent||recoverShorts&&now<recoveryUntil;
                     if(active&&Math.abs(bar.getAlpha()-NATIVE_ALPHA)<0.0001f)bar.setAlpha(baseAlpha);
                     pressed=false;dragging=false;dragWindowX=Float.NaN;shieldOwned=false;
                     if(shield!=null)shield.setVisibility(View.INVISIBLE);
@@ -426,6 +452,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(!root.hasWindowFocus()&&glass.prepared)return true;
             if(!recoverShorts||SystemClock.uptimeMillis()>recoveryUntil){recoveryUntil=0;recoverShorts=false;}
             glass.update();
+            if(glass.prepared)retries=0;
             clearance.apply(root,bar,bounds,density,glass.pill.isEmpty()?bounds.top:glass.oy+glass.pill.top);
             // Preserve native accessibility/input and layout; draw actual native children on the
             // optical layer. A non-zero alpha avoids marking the interactive views invisible.
@@ -444,7 +471,12 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     private void fail(Throwable e){
         if(failed)return;failed=true;
         Log.w("KrakenGlass","Overlay failed; restoring native navigation",e);
-        bar.post(this::restore);
+        bar.post(()->{
+            unpark();restore();
+            if(++retries<=3)bar.postDelayed(()->{
+                if(bar.isAttachedToWindow()){failed=false;bar.postInvalidateOnAnimation();}
+            },250L*retries);
+        });
     }
     /** Sample only native layers beneath the PivotBar branch, in absolute window coordinates. */
     private void drawBehind(Canvas canvas,View branch,int ox,int oy,int width,int height){

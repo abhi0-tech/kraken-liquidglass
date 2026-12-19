@@ -109,7 +109,7 @@ final class GlassShader {
         "half4 main(float2 p){\n"+
         " half4 src=scene.eval(p); float3 rgb=float3(src.rgb)/max(float(src.a),0.001);\n"+
         " float2 votes=vote(float2(0.045,0.18))+vote(float2(0.955,0.18))+vote(float2(0.045,0.49))+vote(float2(0.955,0.49))+vote(float2(0.045,0.81))+vote(float2(0.955,0.81));\n"+
-        " if(votes.y<3.5) votes+=vote(float2(0.25,0.32))+vote(float2(0.75,0.32))+vote(float2(0.25,0.68))+vote(float2(0.75,0.68)); float isDark=abs(votes.x)>0.6?step(0.0,votes.x):dark; float surfacePresent=smoothstep(1.5,3.5,votes.y);\n"+
+        " if(votes.y<3.5) votes+=vote(float2(0.25,0.32))+vote(float2(0.75,0.32))+vote(float2(0.25,0.68))+vote(float2(0.75,0.68)); float isDark=abs(votes.x)>1.5?step(0.0,votes.x):dark; float surfacePresent=smoothstep(0.65,1.9,votes.y);\n"+
         " float lo=min(rgb.r,min(rgb.g,rgb.b)); float hi=max(rgb.r,max(rgb.g,rgb.b)); float neutral=1.0-smoothstep(0.045,0.14,hi-lo);\n"+
         " float key=mix(smoothstep(0.80,0.97,lo),1.0-smoothstep(0.145,0.27,hi),isDark)*neutral*surfacePresent;\n"+
         " float2 h=size*0.5; float r=min(radius,min(h.x,h.y)); float2 d=p-h; float2 q=abs(d)-(h-r); float e=length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;\n"+

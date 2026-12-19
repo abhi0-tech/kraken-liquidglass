@@ -41,9 +41,9 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private static final WeakHashMap<View,PanelGlass> byHost=new WeakHashMap<>();
     // Only explicit menu IDs are safe in the activity. Generic containers
     // can also be persistent parts of the watch page.
-    private static final String[] SHEETS={"player_settings_menu","share_panel",
+    private static final String[] SHEETS={"player_settings_menu","settings_menu","share_panel",
         "share_panel_container","unified_share_panel"};
-    private static final String[] POPUP_SHEETS={"design_bottom_sheet","bottom_sheet_container",
+    private static final String[] POPUP_SHEETS={"design_bottom_sheet","bottom_sheet_container","bottom_sheet_list_view","playlist_editor_menu",
         "bottom_sheet_modal_container_contents","rounded_corners_bottom_sheet","bottom_sheet_contents"};
     private final WeakReference<View> target;
     private Frame frame;
@@ -67,14 +67,17 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         new java.util.concurrent.ThreadPoolExecutor(1,1,10,java.util.concurrent.TimeUnit.SECONDS,
             new java.util.concurrent.ArrayBlockingQueue<Runnable>(1),
             new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy());
+    private Frame requested;
     private void soften(Frame input){
+        requested=input;
         float radius=KrakenSettings.menuBlur();
-        if(radius<=0)return;
+        if(radius<=0){frame=input;backdrop=bitmapShader(input.bitmap);lastX=Integer.MIN_VALUE;return;}
         BLUR.execute(()->{
             Bitmap result=input.blurred(radius);
             MAIN.post(()->{
                 View v=target.get();
-                if(!running||frame!=input||v==null)return;
+                if(!running||v==null||input.w!=requested.w||input.h!=requested.h)return;
+                frame=input;
                 backdrop=bitmapShader(result);
                 lastX=Integer.MIN_VALUE;
                 v.postInvalidateOnAnimation();
@@ -263,7 +266,9 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                             }
                             View sheet=findSheet(decor);
                             if(sheet==null)sheet=findSheet(decor,POPUP_SHEETS);
-                            if(!dialog&&decor.getHeight()<host.getHeight()*0.94f)sheet=decor;
+                            if(!dialog&&(decor.getHeight()<host.getHeight()*0.94f||decor.getWidth()<host.getWidth()*0.82f))sheet=popupContent(decor);
+                            if(sheet==null&&dialog&&host.getWidth()>host.getHeight()&&!comments(decor))
+                                sheet=landscapeChild(decor,host,0);
                             if(sheet==null&&(!dialog||decor.getHeight()<host.getHeight()*0.90f))
                                 sheet=dialog?decor.findViewById(android.R.id.content):decor;
                             if(sheet!=null){Backdrop b=backdrops.get(host);if(b!=null)b.captureWindow(100);done=install(sheet,host);if(done&&window!=null)window.setDimAmount(0.20f);}
@@ -281,16 +286,37 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         return b!=null&&b.externalOpen(root);
     }
     // Visibility only. Comments keep their original drawing and input handling.
+    private static final String[] REEL_HEADERS={"engagement_panel_top_bar","engagement_panel_header",
+        "engagement_panel_elements_header","engagement_panel_drag_handle","comments_header_layout",
+        "comments_header","comments_title","comment_dialog_root","engagement_panel_content"};
     static boolean shortsSheetOpen(View root){
-        if(!PlayerClearance.isShorts(root,null))return false;
-        android.view.WindowInsets insets=root.getRootWindowInsets();
-        if(insets!=null&&insets.isVisible(android.view.WindowInsets.Type.ime()))return true;
-        if(visibleId(root,"comments_header_layout")!=null||visibleId(root,"comments_title")!=null)return true;
-        View top=visibleId(root,"engagement_panel_top_bar");
-        if(top==null)return false;
-        Rect r=new Rect();
-        return top.getGlobalVisibleRect(r)&&r.top>root.getHeight()*0.06f
-            &&r.top<root.getHeight()*0.85f&&r.width()>root.getWidth()*0.55f;
+        View overlay=visibleId(root,"reel_engagement_panel_overlay");
+        if(overlay==null)overlay=visibleId(root,"reel_engagement_panel_overlay_root");
+        boolean reel=PlayerClearance.isShorts(root,null);
+        if(!reel&&overlay==null)return false;
+        Backdrop bg=backdrops.get(root);
+        View external=bg==null?null:bg.external.get();
+        if(external!=null&&actuallyVisible(external)&&comments(external.getRootView()))return true;
+        android.view.WindowInsets wi=root.getRootWindowInsets();
+        if(reel&&wi!=null&&wi.isVisible(android.view.WindowInsets.Type.ime()))return true;
+        Rect bounds=new Rect();
+        for(String name:REEL_HEADERS){
+            View part=visibleId(overlay==null?root:overlay,name);
+            if(part!=null&&part.getGlobalVisibleRect(bounds)&&bounds.bottom>0&&bounds.top<root.getHeight()
+                &&(!"engagement_panel_content".equals(name)||bounds.top>0&&bounds.height()>root.getHeight()/5))return true;
+        }
+        // Litho can render the entire sheet as one unnamed view.
+        if(overlay instanceof ViewGroup&&overlay.getGlobalVisibleRect(bounds)){
+            if(bounds.top>0&&bounds.height()>root.getHeight()/5&&bounds.bottom>=root.getHeight()*0.85f)return true;
+            ViewGroup g=(ViewGroup)overlay;
+            for(int i=0;i<g.getChildCount();i++){
+                View child=g.getChildAt(i);
+                if(actuallyVisible(child)&&child.getGlobalVisibleRect(bounds)&&bounds.top>0
+                    &&bounds.width()>root.getWidth()*0.7f&&bounds.height()>root.getHeight()/5
+                    &&bounds.bottom>=root.getHeight()*0.85f)return true;
+            }
+        }
+        return false;
     }
     static boolean inspect(View root){
         if(root==null)return false;
@@ -320,6 +346,11 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private static View findSheet(View root){
         View menu=findSheet(root,SHEETS);
         if(menu!=null)return menu;
+        if(root.getWidth()>root.getHeight()){
+            View landscape=findSheet(root,POPUP_SHEETS);
+            if(landscape!=null&&landscape.getWidth()<root.getWidth()*0.82f
+                &&safePanel(landscape,root))return landscape;
+        }
         if(!PlayerClearance.isShorts(root,null))return null;
         View panel=visibleId(root,"engagement_panel");
         if(panel!=null&&validSurface(panel,root)&&descriptionOnly(panel))return panel;
@@ -344,7 +375,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private static boolean validSurface(View v,View root){
         Rect r=new Rect();
         return v.getGlobalVisibleRect(r)&&r.height()>48*v.getResources().getDisplayMetrics().density
-            &&v.getHeight()<root.getHeight()*0.90f&&v.getWidth()>root.getWidth()*0.35f;
+            &&(v.getHeight()<root.getHeight()*0.90f||root.getWidth()>root.getHeight()&&v.getWidth()<root.getWidth()*0.82f)&&v.getWidth()>root.getWidth()*0.28f;
     }
     private static View boundedChild(ViewGroup group,View root,int depth){
         if(depth>5)return null;
@@ -362,6 +393,28 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             }
         }
         return best;
+    }
+    private static View landscapeChild(View v,View host,int depth){
+        if(depth>8||!(v instanceof ViewGroup)||!actuallyVisible(v))return null;
+        if(v.getWidth()>host.getWidth()*0.30f&&v.getWidth()<host.getWidth()*0.80f
+            &&v.getHeight()>host.getHeight()*0.30f&&safePanel(v,host))return v;
+        ViewGroup group=(ViewGroup)v;
+        for(int i=0;i<group.getChildCount();i++){
+            View hit=landscapeChild(group.getChildAt(i),host,depth+1);
+            if(hit!=null)return hit;
+        }
+        return null;
+    }
+    private static View popupContent(View v){
+        View cur=v;
+        for(int i=0;i<5&&cur instanceof ViewGroup;i++){
+            ViewGroup g=(ViewGroup)cur;
+            if(g.getChildCount()!=1||g instanceof android.widget.AbsListView||g.getClass().getName().contains("RecyclerView"))break;
+            View next=g.getChildAt(0);
+            if(!(next instanceof ViewGroup)||next.getWidth()<v.getWidth()*0.72f||next.getHeight()<v.getHeight()*0.5f)break;
+            cur=next;
+        }
+        return cur;
     }
     private static View innerSurface(View outer){
         if(!(outer instanceof ViewGroup))return outer;
@@ -524,7 +577,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         return false;
     }
     private static boolean comments(View v){
-        return visibleId(v,"comments_header_layout")!=null||visibleId(v,"comments_title")!=null
+        return visibleId(v,"comment_dialog_root")!=null||visibleId(v,"comments_header")!=null||visibleId(v,"comments_header_layout")!=null||visibleId(v,"comments_title")!=null
             ||heading(visibleId(v,"engagement_panel_top_bar"),"Comments");
     }
     private static boolean descriptionOnly(View v){
@@ -532,7 +585,12 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             ||visibleId(v,"expanded_description")!=null);
     }
     private static boolean safePanel(View v,View host){
-        if(v==host||v.getHeight()>=host.getHeight()*0.90f||containsPlayer(v))return false;
+        if(v==host||containsPlayer(v))return false;
+        if(v.getRootView()==host.getRootView()&&host.getWidth()>host.getHeight()
+            &&(comments(host)||visibleId(v,"engagement_panel_content")!=null))return false;
+        boolean narrow=v.getWidth()<host.getWidth()*0.82f;
+        if(v.getHeight()>=host.getHeight()*0.90f&&!(narrow&&(host.getWidth()>host.getHeight()||v.getRootView()!=host.getRootView())))return false;
+        if(v.getRootView()==host.getRootView()&&v.getWidth()>host.getWidth()*0.90f&&v.getHeight()>host.getHeight()*0.88f)return false;
         if(comments(v))return false;
         if(v.getRootView()!=host.getRootView()&&comments(v.getRootView()))return false;
         if(v.getRootView()!=host.getRootView()){
@@ -545,6 +603,8 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                 if(node==v&&("engagement_panel".equals(name)||"engagement_panel_content".equals(name)))
                     return PlayerClearance.isShorts(host,null)&&descriptionOnly(v);
                 for(String id:SHEETS)if(id.equals(name))return true;
+                if(host.getWidth()>host.getHeight()&&v.getWidth()<host.getWidth()*0.82f)
+                    for(String id:POPUP_SHEETS)if(id.equals(name))return true;
             }catch(android.content.res.Resources.NotFoundException ignored){}
             ViewParent parent=node.getParent();node=parent instanceof View?(View)parent:null;
         }
@@ -563,20 +623,18 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     }
     private void attachNativeBackground(View v){
         // Keep baked surface pixels for the compositor's foreground mask.
-        // A single-row popup often paints a second opaque inset inside its padding.
-        if(v.getRootView()!=host.get()&&v.getHeight()<110f*density)return;
-        if(paintedContent(v,0))return;
-        // Prefer replacing a real native panel drawable. No RenderEffect is
-        // applied to glyphs/icons in this path, including white share-app logos.
-        boolean found=visibleBackground(v);
-        found|=clearDominant(v,v,0);
         // PopupBackgroundView can contain the original rounded opaque plate.
         // Clear only a close-fitting ancestor, preserving its layout and padding.
         for(ViewParent p=v.getParent();p instanceof View;p=p.getParent()){
             View wrapper=(View)p;if(wrapper==host.get()||wrapper.getRootView()==host.get()||containsPlayer(wrapper))break;
-            if(wrapper.getWidth()>v.getWidth()*1.18f||wrapper.getHeight()>v.getHeight()*1.20f)break;
+            if(wrapper.getWidth()>v.getWidth()*1.40f||wrapper.getHeight()>v.getHeight()*2.0f)break;
             if(wrapper.getBackground()!=null)clearBackground(wrapper);
         }
+        if(paintedContent(v,0)||v.getRootView()!=host.get()&&v.getHeight()<240f*density)return;
+        // Prefer replacing a real native panel drawable. No RenderEffect is
+        // applied to glyphs/icons in this path, including white share-app logos.
+        boolean found=visibleBackground(v);
+        found|=clearDominant(v,v,0);
         if(found){
             if(!backgrounds.containsKey(v))backgrounds.put(v,v.getBackground());
             nativeGlass=new GlassBackground();replaceBackground(v,nativeGlass);
@@ -617,7 +675,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     }
     private void bind(View v){
         attachNativeBackground(v);
-        observer=v.getViewTreeObserver();observer.addOnPreDrawListener(this);
+        requested=frame;observer=v.getViewTreeObserver();observer.addOnPreDrawListener(this);
         v.addOnAttachStateChangeListener(this);onPreDraw();v.invalidate();
         if(installed.get(v)==this){running=true;soften(frame);MAIN.postDelayed(tick,100);}
     }
@@ -633,10 +691,10 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             Frame fresh=b==null?null:b.clean;VideoFrame vf=b==null?null:b.video;
             boolean nextDark=probablyDark(v,h);
             boolean themeChanged=nextDark!=dark;dark=nextDark;
-            boolean changed=fresh!=null&&fresh!=frame;
+            if(fresh!=null&&fresh!=requested&&fresh.w==h.getWidth()&&fresh.h==h.getHeight())soften(fresh);
             boolean videoChanged=vf!=videoFrame;
-            if(!themeChanged&&!changed&&!videoChanged&&x==lastX&&y==lastY&&w==lastW&&height==lastH)return true;
-            if(changed){frame=fresh;backdrop=bitmapShader(frame.bitmap);soften(frame);}
+            if(!themeChanged&&!videoChanged&&x==lastX&&y==lastY&&w==lastW&&height==lastH)return true;
+
             if(videoChanged){videoFrame=vf;videoShader=vf!=null?bitmapShader(vf.bitmap):backdrop;}
             lastX=x;lastY=y;lastW=w;lastH=height;
             matrix.setScale(frame.w/(float)frame.bitmap.getWidth(),frame.h/(float)frame.bitmap.getHeight());
