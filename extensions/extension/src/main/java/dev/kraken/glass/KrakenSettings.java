@@ -70,9 +70,20 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
     static boolean glow() { return bool("glow",true); }
     private static boolean bool(String key,boolean fallback){return prefs==null?fallback:prefs.getBoolean(key,fallback);}
     private static int number(String key,int fallback){return prefs==null?fallback:prefs.getInt(key,fallback);}
+    // Morphe handles both toolbar Up and system Back using this shared flag.
+    private static java.lang.reflect.Method restartFlag;
+    private static void requireRestart(){
+        try{
+            if(restartFlag==null)restartFlag=Class.forName("app.morphe.extension.shared.settings.preference.AbstractPreferenceFragment")
+                .getMethod("setRestartNeeded");
+            restartFlag.invoke(null);
+        }catch(ReflectiveOperationException|LinkageError e){
+            android.util.Log.w("KrakenGlass","Morphe restart hook unavailable",e);
+        }
+    }
     private static void changed(){GlassController.refreshAll();GlassBridge.refreshBottomRoom();}
     private static void set(String key, boolean value) {
-        prefs.edit().putBoolean(key,value).apply(); changed();
+        prefs.edit().putBoolean(key,value).apply();requireRestart();changed();
     }
     private static void set(String key, int value) {
         prefs.edit().putInt(key,value).apply(); changed();
@@ -100,6 +111,15 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         page.setOrder(Integer.MAX_VALUE-100);
         screen.addPreference(page);
         populate(page,activity);
+        activity.getWindow().getDecorView().post(()->{
+            if(fragment.getView()==null)return;
+            View list=fragment.getView().findViewById(android.R.id.list);
+            if(!(list instanceof android.widget.ListView))return;
+            android.widget.ListView rows=(android.widget.ListView)list;
+            rows.getViewTreeObserver().addOnGlobalLayoutListener(()->alignEntry(rows));
+            rows.getViewTreeObserver().addOnScrollChangedListener(()->alignEntry(rows));
+            alignEntry(rows);
+        });
         page.setOnPreferenceClickListener(p->{
             // PreferenceScreen opens a separate native dialog. Apply real system-bar insets
             // to that window, rather than to the outer Morphe settings activity.
@@ -107,6 +127,24 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
             activity.getWindow().getDecorView().postDelayed(()->insetPage(page,activity),100);
             return false;
         });
+    }
+    private static void alignEntry(android.widget.ListView rows){
+        View icon=null,label=null,peer=null,peerLabel=null;
+        for(int i=0;i<rows.getChildCount();i++){
+            View row=rows.getChildAt(i);
+            View image=row.findViewById(android.R.id.icon);
+            TextView title=row.findViewById(android.R.id.title);
+            if(!(image instanceof android.widget.ImageView)||title==null||!image.isShown()||image.getWidth()==0)continue;
+            if(((android.widget.ImageView)image).getDrawable() instanceof GlassIcon){icon=image;label=title;break;}
+            if(((android.widget.ImageView)image).getDrawable()!=null){peer=image;peerLabel=title;}
+        }
+        if(icon==null||peer==null)return;
+        int[] a=new int[2],b=new int[2];
+        icon.getLocationInWindow(a);peer.getLocationInWindow(b);
+        float dx=b[0]-a[0]+(peer.getWidth()-icon.getWidth())*.5f;
+        if(Math.abs(dx)>=1)icon.setTranslationX(icon.getTranslationX()+dx);
+        label.getLocationInWindow(a);peerLabel.getLocationInWindow(b);
+        if(a[0]!=b[0])label.setTranslationX(label.getTranslationX()+b[0]-a[0]);
     }
     private static final java.util.WeakHashMap<View,Boolean> insetPages=new java.util.WeakHashMap<>();
     private static void insetPage(PreferenceScreen page,Activity activity){
@@ -223,11 +261,11 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         reset.setOnPreferenceClickListener(p->{
             new android.app.AlertDialog.Builder(a).setTitle("Reset Liquid Glass settings?").setMessage("Your custom sizes, effects and menu settings will return to their defaults.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Reset",(dialog,which)->{
-                    boolean on=enabled();prefs.edit().clear().putBoolean("enabled",on).apply();changed();populate(page,a);
+                    boolean on=enabled();prefs.edit().clear().putBoolean("enabled",on).apply();requireRestart();changed();populate(page,a);
                 }).show();return true;
         });maintenance.addPreference(reset);
         PreferenceCategory about=category(page,a,"About");
-        Preference version=new Preference(a);version.setTitle("Version");version.setSummary("0.4.14");
+        Preference version=new Preference(a);version.setTitle("Version");version.setSummary("0.4.15");
         version.setIcon(new GlassIcon(a));version.setSelectable(false);about.addPreference(version);
         Preference github=new Preference(a);github.setTitle("GitHub");github.setIcon(new Mark(a,"link"));
         github.setOnPreferenceClickListener(p->{
@@ -272,7 +310,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
             seek.setOnSeekBarChangeListener(null);seek.setMax(max-min);seek.setProgress(Math.max(0,Math.min(max-min,value-min)));
             seek.setEnabled(isEnabled());label.setEnabled(isEnabled());valueText.setEnabled(isEnabled());
             seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-                public void onProgressChanged(SeekBar s,int p,boolean user){valueText.setText((p+min)+unit);if(user)prefs.edit().putInt(key,p+min).apply();}
+                public void onProgressChanged(SeekBar s,int p,boolean user){valueText.setText((p+min)+unit);if(user&&number(key,fallback)!=p+min){prefs.edit().putInt(key,p+min).apply();requireRestart();}}
                 public void onStartTrackingTouch(SeekBar s){}
                 public void onStopTrackingTouch(SeekBar s){changed();}
             });
@@ -289,16 +327,19 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         PanelGlass.Frame scene;
         android.graphics.BitmapShader texture;
         int lastBlur=-1;
-        float selected=0,goal=0;
+        float selected=0,goal=0;long pulse;
         Preview(Context context,boolean menus){
             super(context);menu=menus;
             dark=android.graphics.Color.red(new TextView(context).getCurrentTextColor())>140;
             setContentDescription(menu?"Menu preview":"Navigation preview. Tap to change tabs.");
-            if(!menu)setOnClickListener(v->{goal=(goal+1)%3;invalidate();});
+            if(!menu)setOnClickListener(v->{goal=(goal+1)%3;pulse=android.os.SystemClock.uptimeMillis();invalidate();});
         }
         @Override protected void onAttachedToWindow(){super.onAttachedToWindow();prefs.registerOnSharedPreferenceChangeListener(this);}
         @Override protected void onDetachedFromWindow(){prefs.unregisterOnSharedPreferenceChangeListener(this);super.onDetachedFromWindow();}
-        public void onSharedPreferenceChanged(SharedPreferences p,String key){postInvalidateOnAnimation();}
+        public void onSharedPreferenceChanged(SharedPreferences p,String key){
+            if("strength".equals(key)||"chromatic".equals(key))pulse=android.os.SystemClock.uptimeMillis();
+            postInvalidateOnAnimation();
+        }
         @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
             if(w<2||h<2)return;
             float scale=Math.min(1f,340f/w);
@@ -316,7 +357,20 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
                 for(int j=0;j<=80;j++)hill.lineTo(x*j/80,y*(float)(.44+.135*i+.155*Math.cos(j*.082+i*1.9)));
                 hill.lineTo(x,y);hill.close();c.drawPath(hill,paint);
             }
+            // Curved contour lines make distortion visible even over flat colours.
+            paint.setStrokeWidth(1.4f);paint.setStyle(Paint.Style.STROKE);
+            for(int i=0;i<15;i++){
+                paint.setColor(i%3==0?0xa3ffdfab:0x6694e6ff);
+                float offset=(i-2)*x/11f;
+                android.graphics.Path path=new android.graphics.Path();
+                path.moveTo(offset,0);path.cubicTo(offset+x*.26f,y*.34f,offset-x*.18f,y*.73f,offset+x*.08f,y);
+                c.drawPath(path,paint);
+            }
+            paint.setStyle(Paint.Style.FILL);
             scene=new PanelGlass.Frame(b,0,0,w,h);lastBlur=-1;
+        }
+        private float smooth(float t){
+            float f=Math.max(0f,(t-.45f)/.55f);return f*f*(3f-2f*f);
         }
         private void render(Canvas c,float w,float h,float u){
             if(lens==null)lens=new android.graphics.RuntimeShader(menu?GlassShader.PANEL_COMPOSITE:GlassShader.CODE);
@@ -344,9 +398,14 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
                 lens.setFloatUniform("radius",18*u);lens.setFloatUniform("opacity",menuOpacity()/100f);
             }else{
                 lens.setInputShader("scene",texture);lens.setFloatUniform("bounds",left,top,left+bw,top+bh);
-                lens.setFloatUniform("pill",center-cell*.44f,top+2*u,center+cell*.44f,top+bh-2*u);
+                float t=Math.min(1f,(android.os.SystemClock.uptimeMillis()-pulse)/820f);
+                float lift=1f-smooth(t);
+                if(t<1f)postInvalidateOnAnimation();
+                float half=cell*(.40f+.12f*lift);
+                center=Math.max(half,Math.min(w-half,center));
+                lens.setFloatUniform("pill",center-half,top+2*u-15*u*lift,center+half,Math.min(h,top+bh-2*u+5*u*lift));
                 lens.setFloatUniform("roundness",rounding()/100f);lens.setFloatUniform("pad",0f);
-                lens.setFloatUniform("lift",Math.min(1f,Math.abs(goal-selected)*2));
+                lens.setFloatUniform("lift",lift);
                 lens.setFloatUniform("frost",0f);lens.setFloatUniform("tintAmount",navbarTint()/100f);
             }
             paint.setShader(lens);paint.setColor(0xffffffff);
@@ -467,7 +526,10 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         },true);
     }
     @Override public void onActivityResumed(Activity a) {
-        if(android.os.Build.VERSION.SDK_INT>=33)PanelGlass.resumed(a);
+        if(android.os.Build.VERSION.SDK_INT>=33){
+            PanelGlass.resumed(a);
+            GlassController.resumeRoot(a.getWindow().getDecorView());
+        }
         a.getWindow().getDecorView().post(() -> { if(!a.isFinishing()&&!a.isDestroyed()) { try { scan(a.getFragmentManager(),0); } catch (RuntimeException e) { android.util.Log.w("KrakenGlass","Settings scan failed",e); } } });
     }
     @Override public void onActivityStarted(Activity a) {}

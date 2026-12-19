@@ -78,6 +78,22 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         WeakReference<GlassController> ref=INSTANCES.get(bar);
         return ref==null?null:ref.get();
     }
+    static void resumeRoot(View decor){
+        for(WeakReference<GlassController> ref:INSTANCES.values()){
+            GlassController c=ref.get();
+            if(c!=null&&c.bar.isAttachedToWindow()&&c.bar.getRootView()==decor){
+                c.failed=false;c.retries=0;
+                c.onViewAttachedToWindow(c.bar);
+                c.refreshLayer=true;
+                decor.postInvalidateOnAnimation();
+                decor.postDelayed(()->{if(c.bar.getRootView()==decor){
+                    c.refreshLayer=true;decor.postInvalidateOnAnimation();
+                }},350);
+            }
+        }
+    }
+    private boolean refreshLayer,hadFocus;
+    private int hostWidth,hostHeight;
     static void refreshAll() {
         for(WeakReference<GlassController> ref:INSTANCES.values()){
             GlassController c=ref.get();
@@ -361,6 +377,11 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(!KrakenSettings.enabled()){modal=false;unpark();restore();return true;}
             boolean previousModal=modal;
             View currentRoot=bar.getRootView();
+            boolean focus=currentRoot.hasWindowFocus();
+            if((focus&&!hadFocus)||hostWidth!=currentRoot.getWidth()||hostHeight!=currentRoot.getHeight()){
+                refreshLayer=true;hostWidth=currentRoot.getWidth();hostHeight=currentRoot.getHeight();
+            }
+            hadFocus=focus;
             // External windows already handle stacking and touch interception.
             // Keep the underlying capsule and its native alpha intact.
             boolean external=PanelGlass.externalPopup(currentRoot);
@@ -424,6 +445,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 if(active&&Math.abs(bar.getAlpha()-NATIVE_ALPHA)<0.0001f)bar.setAlpha(baseAlpha);
                 restore();recoveryUntil=SystemClock.uptimeMillis()+3000;
             }
+            // The player can discard the decor overlay while the pivot keeps our sentinel alpha.
+            if(!active&&Math.abs(bar.getAlpha()-NATIVE_ALPHA)<.0001f&&baseAlpha>=.05f)bar.setAlpha(baseAlpha);
             if(!eligible()){restore();retryVisibility();return true;}
             View next=bar.getRootView();
             if(next==null){restore();return true;}
@@ -445,6 +468,10 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                     lastShortsBar=now;recoverAlpha=baseAlpha;recoverY=baseY;
                 }
             }
+            if(glass!=null&&(refreshLayer||glass.getCallback()==null)){
+                root.getOverlay().remove(glass);glass.release();glass=null;
+            }
+            refreshLayer=false;
             if(glass==null){glass=new GlassOverlay(this);root.getOverlay().add(glass);}
             ensureShield();
             if(shield!=null)shield.setVisibility(modal?View.INVISIBLE:View.VISIBLE);

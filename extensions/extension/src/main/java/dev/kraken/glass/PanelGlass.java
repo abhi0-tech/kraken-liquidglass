@@ -54,6 +54,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private final WeakHashMap<View,Drawable> backgrounds=new WeakHashMap<>();
     private GlassBackground nativeGlass;
     private boolean running;
+    private long lastValidation;
     private final Matrix matrix=new Matrix();
     private final int[] xy=new int[2];
     private final float density;
@@ -130,7 +131,17 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     // surface directly, retaining only the last clean non-video host frame.
     private static final class Backdrop implements ViewTreeObserver.OnPreDrawListener {
         final WeakReference<Window> window; final WeakReference<View> root;
-        Frame clean; VideoFrame video; boolean pending,videoPending; long last,lastVideo;
+        Frame clean; VideoFrame video; boolean pending,videoPending; long last,lastSearch;
+        WeakReference<View> surface=new WeakReference<>(null);
+        final Bitmap[] buffers=new Bitmap[4];
+        int cursor;
+        Bitmap nextBuffer(int w,int h){
+            int i=cursor++ & 3;
+            Bitmap image=buffers[i];
+            if(image==null||image.getWidth()!=w||image.getHeight()!=h)
+                buffers[i]=image=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+            return image;
+        }
         WeakReference<View> external=new WeakReference<>(null);
         Backdrop(Window w,View v){window=new WeakReference<>(w);root=new WeakReference<>(v);}
         boolean externalOpen(View v){
@@ -162,33 +173,43 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                 },MAIN);
             }catch(RuntimeException e){pending=false;bitmap.recycle();}
         }
-        void captureVideo(){
-            View v=root.get();if(v==null||videoPending||!enabled())return;
-            long now=SystemClock.uptimeMillis();if(now-lastVideo<64)return;lastVideo=now;
-            View source=findVideo(v,0);if(source==null){video=null;return;}
-            Rect visible=new Rect();if(!source.getGlobalVisibleRect(visible)){video=null;return;}
+        boolean captureVideo(View panel){
+            View v=root.get();if(v==null||!enabled())return false;
+            if(videoPending)return true;
+            long now=SystemClock.uptimeMillis();
+            View cached=surface.get();
+            if(cached==null||!cached.isShown()||cached.getRootView()!=v||now-lastSearch>=450){
+                cached=findVideo(v,0);surface=new WeakReference<>(cached);lastSearch=now;
+            }
+            final View source=cached;
+            Rect visible=new Rect();
+            if(source==null||!source.getGlobalVisibleRect(visible)){video=null;surface.clear();return false;}
             int[] xy=new int[2];source.getLocationOnScreen(xy);
             Rect full=new Rect(xy[0],xy[1],xy[0]+source.getWidth(),xy[1]+source.getHeight());
             // global visible rect is root-relative on some Android versions.
             int[] rootPos=new int[2];v.getLocationOnScreen(rootPos);
             visible.offset(rootPos[0],rootPos[1]);if(!visible.intersect(full))visible.set(full);
-            if(full.width()<64||full.height()<64)return;
+            panel.getLocationOnScreen(xy);
+            if(full.width()<64||full.height()<64||!visible.intersects(xy[0],xy[1],xy[0]+panel.getWidth(),xy[1]+panel.getHeight())){
+                video=null;return false;
+            }
             float down=Math.max(2f,Math.max(full.width(),full.height())/800f);
             int bw=Math.max(1,Math.round(full.width()/down)),bh=Math.max(1,Math.round(full.height()/down));
             if(source instanceof android.view.SurfaceView){
-                Bitmap b=Bitmap.createBitmap(bw,bh,Bitmap.Config.ARGB_8888);videoPending=true;
+                Bitmap b=nextBuffer(bw,bh);videoPending=true;
                 try{
                     PixelCopy.request((android.view.SurfaceView)source,b,result->{
                         videoPending=false;
                         if(result==PixelCopy.SUCCESS&&source.isAttachedToWindow()&&source.isShown())
                             video=new VideoFrame(b,full,visible);
-                        else {b.recycle();video=null;}
+                        else if(!source.isShown())video=null;
                     },MAIN);
-                }catch(RuntimeException e){videoPending=false;b.recycle();video=null;}
+                }catch(RuntimeException e){videoPending=false;surface.clear();video=null;}
             }else if(source instanceof android.view.TextureView){
-                try{Bitmap b=((android.view.TextureView)source).getBitmap(bw,bh);if(b!=null)video=new VideoFrame(b,full,visible);}
+                try{Bitmap b=((android.view.TextureView)source).getBitmap(nextBuffer(bw,bh));if(b!=null)video=new VideoFrame(b,full,visible);}
                 catch(RuntimeException e){video=null;}
             }
+            return true;
         }
     }
     private static View findVideo(View root,int depth){
@@ -291,7 +312,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         return b!=null&&b.externalOpen(root);
     }
     // Visibility only. Comments keep their original drawing and input handling.
-    private static final String[] REEL_HEADERS={"engagement_panel_top_bar","engagement_panel_header",
+    private static final String[] REEL_HEADERS={"shorts_engagement_panel_top_bar","engagement_panel_top_bar","engagement_panel_header",
         "engagement_panel_elements_header","engagement_panel_drag_handle","comments_header_layout",
         "comments_header","comments_title","comment_dialog_root","engagement_panel_content"};
     static boolean shortsSheetOpen(View root){
@@ -348,10 +369,10 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         }
         return true;
     }
-    private static final String[] PANEL_IDS={"engagement_panel","engagement_panel_content_swipable_container",
+    private static final String[] PANEL_IDS={"engagement_panel_wrapper","reel_engagement_panel_overlay_root","engagement_panel","engagement_panel_content_swipable_container",
         "engagement_panel_content","engagement_panel_root_view","reel_engagement_panel_overlay"};
     private static boolean reelHost(View host){
-        return PlayerClearance.isShorts(host,null)||visibleId(host,"reel_engagement_panel_overlay")!=null;
+        return PlayerClearance.isShorts(host,null)||visibleId(host,"reel_engagement_panel_overlay")!=null||visibleId(host,"shorts_engagement_panel_top_bar")!=null;
     }
     private static boolean namedSheet(View v,View host){
         if(comments(v)||containsPlayer(v)||heading(v,"Comments"))return false;
@@ -360,7 +381,23 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         return host.getWidth()>host.getHeight()&&v.getWidth()<host.getWidth()*0.83f
             &&heading(v,"Playback speed")&&heading(v,"Quality");
     }
+    // The Shorts toolbar and description body can be sibling Litho hosts.
+    private static View shortsDescription(View root,View host){
+        View header=visibleId(root,"shorts_engagement_panel_top_bar");
+        if(header==null)header=visibleId(root,"engagement_panel_top_bar");
+        if(header==null||!reelHost(host)||heading(header,"Comments"))return null;
+        boolean title=heading(header,"Description");
+        for(ViewParent p=header.getParent();p instanceof View&&p!=root;p=p.getParent()){
+            View v=(View)p;
+            if(containsPlayer(v)||comments(v)||visibleId(v,"bottom_bar_container")!=null)break;
+            if(!validSurface(v,host)||v.getHeight()<host.getHeight()*.19f)continue;
+            if(title||heading(v,"Description")||visibleId(v,"expanded_description")!=null||visibleId(v,"description_container")!=null)return v;
+        }
+        return null;
+    }
     private static View engagementSurface(View root,View host){
+        View description=shortsDescription(root,host);
+        if(description!=null)return description;
         for(String name:PANEL_IDS){
             View outer=visibleId(root,name);
             if(!(outer instanceof ViewGroup)||!namedSheet(outer,host))continue;
@@ -595,7 +632,8 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     }
     private static boolean heading(View v,String title){
         if(v==null||!v.isShown())return false;
-        if(matchesTitle(title,String.valueOf(v.getContentDescription()).trim()))return true;
+        String label=String.valueOf(v.getContentDescription()).trim();
+        if(matchesTitle(title,label)||label.startsWith(title+",")||label.startsWith(title+"\n"))return true;
         if(v instanceof android.widget.TextView&&matchesTitle(title,
                 String.valueOf(((android.widget.TextView)v).getText()).trim()))return true;
         if(v instanceof ViewGroup){
@@ -621,6 +659,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         if(v.getRootView()==host.getRootView()&&v.getWidth()>host.getWidth()*0.90f&&v.getHeight()>host.getHeight()*0.88f)return false;
         if(comments(v))return false;
         if(v.getRootView()!=host.getRootView()&&comments(v.getRootView()))return false;
+        if((visibleId(v,"shorts_engagement_panel_top_bar")!=null||visibleId(v,"engagement_panel_top_bar")!=null)&&shortsDescription(v.getRootView(),host)==v)return true;
         if(v.getRootView()!=host.getRootView()){
             View panel=visibleId(v,"engagement_panel");
             return panel==null||namedSheet(panel,host)||namedSheet(v,host);
@@ -679,21 +718,28 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         @Override public void setColorFilter(ColorFilter f){paint.setColorFilter(f);}
         @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
     }
-    private final Runnable tick=new Runnable(){
-        @Override public void run(){
+    private final android.view.Choreographer.FrameCallback tick=new android.view.Choreographer.FrameCallback(){
+        long due;
+        @Override public void doFrame(long time){
             if(!running)return;
             View v=target.get(),h=host.get();
             if(v==null||h==null||!enabled()||!actuallyVisible(v)){restore(v);return;}
+            android.view.Choreographer clock=android.view.Choreographer.getInstance();
+            if(time+500000L<due){clock.postFrameCallback(this);return;}
             Backdrop b=backdrops.get(h);
+            boolean live=false;
             if(b!=null){
                 if(b.externalOpen(h))b.captureWindow(120);
-                b.captureVideo();
+                live=b.captureVideo(v);
             }
-            v.invalidate();MAIN.postDelayed(this,70);
+            if(live||videoFrame!=null)v.invalidate();
+            long period=live?16666667L:83333333L;
+            due=due==0||time-due>=period?time+period:due+period;
+            if(running)clock.postFrameCallback(this);
         }
     };
     private void restore(View v){
-        running=false;MAIN.removeCallbacks(tick);
+        running=false;android.view.Choreographer.getInstance().removeFrameCallback(tick);
         if(observer!=null&&observer.isAlive())observer.removeOnPreDrawListener(this);
         observer=null;View h=host.get();if(h!=null&&byHost.get(h)==this)byHost.remove(h);
         if(v!=null){
@@ -709,13 +755,15 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         attachNativeBackground(v);
         requested=frame;observer=v.getViewTreeObserver();observer.addOnPreDrawListener(this);
         v.addOnAttachStateChangeListener(this);onPreDraw();v.invalidate();
-        if(installed.get(v)==this){running=true;soften(frame);MAIN.post(tick);}
+        if(installed.get(v)==this){running=true;soften(frame);android.view.Choreographer.getInstance().postFrameCallback(tick);}
     }
     @Override public void onViewAttachedToWindow(View v){}
     @Override public void onViewDetachedFromWindow(View v){restore(v);}
     @Override public boolean onPreDraw(){
         View v=target.get(),h=host.get();
-        if(v==null||h==null||!enabled()||!actuallyVisible(v)||!safePanel(v,h)){restore(v);return true;}
+        if(v==null||h==null||!enabled()||!actuallyVisible(v)){restore(v);return true;}
+        long now=SystemClock.uptimeMillis();
+        if(now-lastValidation>=100){lastValidation=now;if(!safePanel(v,h)){restore(v);return true;}}
         try{
             int w=v.getWidth(),height=v.getHeight();if(w<=0||height<=0)return true;
             v.getLocationOnScreen(xy);int x=xy[0],y=xy[1];
