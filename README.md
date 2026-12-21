@@ -1,99 +1,227 @@
-# Kraken Liquid Glass — v0.4.3 source
+# Kraken Liquid Glass
 
-Standalone design patch for use alongside the official patch source in Morphe Manager.
-Not affiliated with the Morphe project.
+A standalone [Morphe](https://morphe.software) patch source that replaces YouTube's
+bottom navigation bar with a floating liquid-glass capsule — real backdrop refraction,
+an elastic selection lens you can drag across tabs, and matching glass menus and
+bottom sheets. Not affiliated with the Morphe project.
 
-## Target (2026-12-18)
-- Original YouTube **21.35.448** (com.google.android.youtube), current recommended stable target.
-- Official patches **2.6.0** / patcher 2.9.0.
-- Experimental latest target 21.49.128 is intentionally NOT declared by Kraken.
-- Android 13+ for RuntimeShader and actual effect; older Android keeps stock navigation.
+Current release: **v0.4.26**
 
-## Implementation
-- Own unique extension namespace, no dependency on Morphe runtime classes.
-- Hooks all native PivotBar constructor returns by exact class, with selection and touch-dispatch hooks. The optional drag gesture consumes its own motion sequence; taps and drags invoke native tab click listeners. Native bottom-UI publisher reserves extra room for the floating bar. A transparent decor input view claims only gestures beginning within the actual rounded glass capsule or animated pill; outside touches continue normally. The vertical padding is 6 dp per side before scaling and the selection uses a wider aspect ratio than its tab slot without moving native hit targets.
-- APK inspection confirmed PivotBar extends HorizontalScrollView and hosts a LinearLayout of native buttons. v0.2.1 records intersecting lower-z native siblings in absolute window coordinates, with a padded RenderNode and zero-offset shader coordinates. A decor overlay composites the Messages V19.5 lens and independently recorded native tab foreground to avoid scroll-view clipping.
-- Full mode: optional configurable blur, optional channel dispersion, rim illumination, spring slide and press lift/expansion.
-- Android system power saver: 5 physical-pixel blur, no refraction, dispersion, lift or expansion; fixed resting-size pill slides horizontally.
-- Does not intentionally sample protected video surfaces; SurfaceView pixels and layers that are not behind the bar are not available.
-- Older Android, unsupported nav rails and renderer errors fall back to stock.
-- Morphe settings → Kraken Liquid Glass opens a dedicated preference screen with master switch (off by default), slide-to-select, icon contrast glow, chromatic aberration, size, width, bottom clearance, corner rounding, refraction strength and optional blur (off by default).
+<p align="center">
+  <a href="https://morphe.software/add-source?github=abhi0-tech/kraken-liquidglass&amp;name=Kraken%20Liquid%20Glass">
+    <img src="design/button-add-to-morphe.svg" alt="Add Kraken Liquid Glass to Morphe" width="460">
+  </a>
+  <br>
+  <a href="https://github.com/abhi0-tech/kraken-liquidglass">
+    <img src="design/button-github.svg" alt="View Kraken Liquid Glass on GitHub" width="460">
+  </a>
+</p>
 
-- v0.3.2 directly registers the Shorts fragment root and adds bottom clearance, shifts the docked mini-player above the capsule and lifted selector, replays native touch for slide selection, and insets the settings dialog below system bars. Contrast glow is composited before the icon refraction pass.
+## Requirements
 
-- v0.3.3 replaces synthetic tap replay with direct native tab listeners, uses the same window-space matrix for each icon and hit target, centers the selected capsule over its glyph, and uses reference 17/27 slide and 20 lift rates with independently damped leading/trailing edges and elastic stretch. A touch starting outside the glass is not claimed.
+- YouTube **21.35.448** (`com.google.android.youtube`), original APK. This is the
+  only declared target; other versions are not supported.
+- **Android 13+** for the effect (it uses `RuntimeShader`/AGSL). On older Android the
+  patch installs but navigation stays stock.
+- Morphe Manager with the official patch source kept alongside Kraken.
+- The official Morphe **Glass navigation bar** option must be **disabled** — Kraken
+  replaces it, and the two fight over the same bar.
+- Content needs to extend behind the bar for refraction to be meaningful; an opaque
+  navigation bar layout will just look frosted.
 
-- v0.3.4 replaces the mini-player translation with Morphe’s coordinated miniplayer bounds setter, and adjusts Shorts through its native margin callbacks instead of padding the root. The navbar is slimmer, the pill still covers the tab, and light mode uses a restrained contrast halo with a brighter lens. The settings entry uses a theme-tinted 24 dp stencil from design/kraken-settings.svg.
+## Install
 
-## Install and receive updates through Morphe Manager
+Tap **Add Kraken to Morphe** at the top of this page, or add this repository
+manually as a **Remote** patch source in Morphe Manager using this URL:
 
-Add the repository as a **Remote** patch source:
+```
+https://github.com/abhi0-tech/kraken-liquidglass
+```
 
-- [Add Kraken Liquid Glass to Morphe](https://morphe.software/add-source?github=abhi0-tech/kraken-liquidglass&name=Kraken%20Liquid%20Glass)
-- Repository URL: `https://github.com/abhi0-tech/kraken-liquidglass`
+Then, in Expert mode, enable experimental app versions if prompted, select the
+official patches and **Kraken Liquid Glass navigation** from their separate tabs,
+and patch. The patch is off by default in the patch list, and the runtime master
+switch is also off by default — after installing, turn it on in
+**Morphe settings → Kraken Liquid Glass**.
 
-The repository must be public for unauthenticated Manager downloads. In Expert mode enable experimental app versions if prompted. Keep the official Morphe source and select Kraken alongside it; disable the competing official Glass navigation patch.
+Updates arrive through the same remote source when a new release is published;
+applying one still requires re-patching and reinstalling the app.
 
-GitHub Actions verifies each build on main and publishes the `.mpp` as a versioned release when `gradle.properties` contains a new version. Existing published releases are immutable. Manager can fetch newer releases from the same source; applying changes still requires patching and installing the updated app.
+## What you get
+
+### Navigation bar
+- Floating glass capsule composited over the live feed: backdrop refraction,
+  chromatic dispersion at the curved edges, rim light, and an adaptive tint that
+  reacts to what's behind the bar, in both light and dark themes (including the
+  always-dark Shorts UI).
+- Elastic selection lens that lifts and expands on press, slides between tabs, and
+  refracts the icons underneath it. Tap a tab, or drag the lens across tabs
+  (slide-to-select, with haptic ticks) — either way the real native tab listener
+  fires, so navigation behavior, hidden/reordered tabs, and accessibility stay
+  native.
+- Only touches that start inside the glass capsule (or the lifted lens) are claimed;
+  gestures starting outside it scroll the feed normally.
+- Shorts footer/progress and the docked mini-player are kept clear of the floating
+  bar using YouTube's own layout mechanisms.
+- Android power saver degrades gracefully: frosted bar, no refraction, dispersion,
+  lift, or expansion; the pill just slides.
+- Any renderer failure restores the stock bar instead of breaking navigation.
+
+### Glass menus and popups
+- Recognized in-app surfaces — player settings, advanced quality list, playback
+  speed picker, share sheet, Shorts description/engagement panels, and supported
+  dialogs/popups — get a glass background sampled from what's actually behind them,
+  including live video where the surface allows it.
+- Native layout, content, hit targets, and dismissal are untouched; only the
+  neutral background plate is replaced. Comments are deliberately excluded and keep
+  their native rendering, as do the Android system chooser and other apps.
+- Menus have their own blur, opacity, and refraction controls, independent of the
+  navbar.
+
+### Settings
+**Morphe settings → Kraken Liquid Glass**, with a live preview. Everything is stored
+in Kraken's own preferences; turning the master switch off restores stock appearance
+without re-patching.
+
+| Setting | Default | Range |
+| --- | --- | --- |
+| Enable Liquid Glass | off | — |
+| Navigation size | 88% | 75–100% |
+| Bar width | 92% | 80–100% |
+| Bottom clearance | 10 dp | 0–40 dp |
+| Corner roundness | 100% | 30–100% |
+| Slide to change tabs | on | — |
+| Refraction strength | 100% | 0–100% |
+| Chromatic aberration | on | — |
+| Icon contrast glow | on | — |
+| Adaptive navbar tint | 18% | 0–35% |
+| Blur navbar backdrop | off | — |
+| Navbar blur amount | 4 px | 1–20 px |
+| Enable glass menus | on | — |
+| Menu blur | 3 px | 0–32 px |
+| Menu surface opacity | 30% | 20–85% |
+| Menu refraction | 100% | 0–100% |
+
+A reset option restores defaults without disabling Liquid Glass.
+
+## How it works
+
+One Kotlin patch (`LiquidGlassPatch.kt`) plus a Java extension in its own namespace
+(`dev.kraken.glass`) with no dependency on Morphe runtime classes:
+
+- The patch hooks `PivotBar` constructors, selection, and touch dispatch, the Shorts
+  fragment root/viewport, the advanced-quality fragment, the native bottom-sheet
+  window layout, and `Dialog.show` / `PopupWindow.show*` call sites, routing them
+  all into `GlassBridge`. Secondary hooks are optional: if a fingerprint doesn't
+  match, that feature degrades instead of blocking the patch.
+- `GlassController` suppresses the native bar (near-zero alpha, still interactive
+  and accessible) and composites a decor overlay in window coordinates: lower-z
+  siblings recorded as the backdrop, the capsule and moving lens as separate
+  RenderNodes with AGSL shaders (`GlassShader`), and native tab icons re-recorded
+  on top. Video surfaces (`SurfaceView`/`TextureView`) are never re-recorded.
+- `PanelGlass` identifies menu surfaces by resource ID, heading text, and content
+  patterns, captures a pre-modal snapshot of the host window (plus the video surface
+  separately via `PixelCopy`), blurs it off the UI thread, and color-keys the
+  sheet's neutral background to the refracted backdrop.
+- `PlayerClearance` reserves room above the capsule for Shorts controls and the
+  mini-player, and restores native layout when leaving.
+- `KrakenSettings` injects the settings screen into Morphe's preference UI.
+
+The optical model is adapted from [Glisse](https://github.com/0kzh/glisse) (MIT);
+see `design/GLISSE-LICENSE.txt`.
 
 ## Build locally
-Install JDK 21 (as used by the template), Android SDK using the currently required compile platform from the Morphe Gradle plugin, and set ANDROID_HOME. Internet access to Gradle, Gradle Plugin Portal, Google and Maven Central is required.
 
-Windows PowerShell:
-    .\gradlew.bat buildAndroid
+Requires JDK 21, the Android SDK (compile platform 36), `ANDROID_HOME` set, and
+network access to Gradle, Google, and Maven Central.
 
-Linux/macOS:
-    ./gradlew buildAndroid
+```sh
+./gradlew :patches:buildAndroid   # Linux/macOS
+.\gradlew.bat :patches:buildAndroid  # Windows PowerShell
+```
 
-The upstream template documents output at patches/build/libs/patches-*.mpp.
-GitHub Actions compiles the MPP and uploads a test artifact. v0.1.0 compiled but failed on the constructor fingerprint; v0.1.1 removes that fingerprint. Device testing remains required.
+Output lands in `patches/build/libs/patches-<version>.mpp`, which can be imported
+in Manager via **Patch sources → + → Local** (Expert mode, experimental versions
+enabled for the local source).
 
-## Test steps after successful build
-1. Use a clean, original 21.35.448 APK. Keep a backup of existing settings and APK.
-2. Import the MPP in Manager > Patch sources > + > Local, and enable Expert mode.
-3. Enable experimental versions on this local source so the untested Kraken patch is offered. Select official patches and Kraken from their separate tabs.
-4. Disable Morphe's existing Glass navigation bar option and avoid an opaque navigation bar; a translucent layout with content extending behind the bar is required for meaningful refraction.
-5. Patch once. Check fingerprint and verifier errors before attempting installation.
-6. Install on a spare/test profile if possible. Test home, Shorts, subscriptions, create, You, hiding bar, mini-player, full-screen, gesture nav, 3-button nav, light/dark, rotation, power saver, scrolling, touch cancel, and existing hide/reorder options.
-7. Confirm actual scrolling feed details refract through the glass; a uniform fill is not proof of backdrop sampling. Confirm no duplicate or ghosted labels. Capture logs via adb logcat -s KrakenGlass.
-8. Flip Android battery saver while animating: no lift/expansion or chromatic shift may remain. Check frame pacing and restore stock on errors.
-9. Turn off Kraken in Morphe settings to restore stock appearance without repatching.
+## Releases
 
-## Known risks before first device test
-- A/B UI variants can present different hierarchy, clipping or opaque container backgrounds. It is not yet verified that the native feed extends behind PivotBar in every state.
-- The native drawable can be replaced at runtime by the app or an official patch. Existing Morphe Glass navigation must be off; its internal layout cooperation is not yet implemented.
-- Capture order approximates native drawing order from child order and Z; custom child order, transformations and clipping may need adaptation.
-- The renderer attempts region-constrained hardware drawing but does not guarantee video content, perfect frame synchronization or zero jank. RenderEffect wrappers are recreated when uniforms update, and need profiling.
-- Slide-to-select cancels the original touch after horizontal slop, tracks the nearest real native tab, and invokes the real native tab listener on release. Verify no duplicate or accidental navigation, including create and hidden/reordered tabs.
-- Runtime settings and the Messages V19.5 shader port are implemented but require on-device verification. The native five-tab geometry is scaled rather than identical to the Messages tab layout. The rendering overlay leaves the original bar nearly transparent but interactive; verify accessibility, overlay ordering, rotation, mini-player, and keyboard behavior on-device.
+GitHub Actions builds every push to `main`. When `gradle.properties` contains a new
+version, the workflow publishes `patches-<version>.mpp` as an immutable versioned
+release and regenerates `patches-list.json` / `patches-bundle.json` so Morphe
+Manager's remote source picks it up. To ship a release: bump `version` in
+`gradle.properties` (and the version shown in `KrakenSettings`) and push to `main`.
+
+## Testing checklist
+
+Use a clean original 21.35.448 APK and keep a backup of your settings/APK.
+
+1. Patch with official patches + Kraken; official Glass navigation off. Check for
+   fingerprint/verifier errors before installing.
+2. Enable Kraken in Morphe settings. Verify home, Shorts, subscriptions, create,
+   and You tabs; tap and drag selection; edge tabs (Home/You) at full lift.
+3. Confirm scrolling feed content actually refracts through the bar (a uniform
+   fill is not proof), with no duplicate or ghosted labels.
+4. Open player settings, quality list, speed picker, share sheet, Shorts
+   description and comments (comments must stay native), in light and dark,
+   portrait and landscape.
+5. Check mini-player clearance, fullscreen, gesture vs 3-button nav, rotation,
+   keyboard, and hidden/reordered tab options.
+6. Flip battery saver mid-animation: no lift, expansion, or color split may remain.
+7. Turn Kraken off in settings: stock bar returns without re-patching.
+8. Logs: `adb logcat -s KrakenGlass`.
+
+## Known limitations
+
+- **Single target.** Several hooks reference obfuscated classes from 21.35.448
+  specifically. A YouTube update will break them until they're re-verified against
+  the new APK; secondary hooks fail soft, the PivotBar hook does not.
+- **A/B UI variants** can present different hierarchies or opaque containers behind
+  the bar; unrecognized layouts fall back to native rendering.
+- **Menu detection** partly relies on English heading text and label patterns, so
+  some locales/surfaces may keep native menus.
+- **Video pixels** behind the navbar aren't sampled (protected surfaces); menus
+  capture video separately where possible, but some surfaces can't be captured and
+  fall back to a frozen or solid backdrop.
+- Backdrop capture approximates native draw order from child order and Z;
+  transformations and clipping in exotic layouts may not composite perfectly.
+- This is experimental software iterated quickly on-device; expect visual edge
+  cases, and report them with the surface, theme, and orientation involved.
+
+## Changelog highlights
+
+- **0.4.21–0.4.26** — Split moving-lens compositor, native handoff stabilization,
+  complete native submenu compositing (quality/speed), tall Shorts menu and native
+  speed-dialog recognition, icon-only tab centering, smooth Profile-tab handoff and
+  edge dragging.
+- **0.4.16–0.4.20** — Pixel-blurred live video behind menus, tab loading separated
+  from lens movement, immediate click dispatch with reused filtered layers, lens
+  refracting the composed navbar, last haptic tab committed on release.
+- **0.4.11–0.4.15** — Follows YouTube theme, glass preserved behind popup windows,
+  Shorts input released correctly, 60 Hz live-glass pacing, settings redesign with
+  live previews and About section, Morphe restart flow.
+- **0.4.7–0.4.10** — Live video capture for menus, Shorts navigation recovery after
+  comments, watch page/video surfaces excluded from glass, comments excluded,
+  Shorts descriptions themed.
+- **0.4.4–0.4.6** — Centered end lenses, Gaussian menu blur, adaptive tint,
+  subtler dispersion, robust panel compositing with rim light.
+- **0.4.0–0.4.3** — Glisse-based AGSL optics, bounded elastic selection, experimental
+  glass menus/popups with sampled backdrops, native menu-surface compositing,
+  Shorts viewport reflow.
+- **0.3.x** — Native drag selection via real tab listeners, decor touch shield,
+  mini-player/Shorts clearance, runtime settings screen.
+- **0.2.x** — Window-space compositing fixing clipped optics; lifted bar and
+  runtime settings.
+- **0.1.x** — Initial prototype and CI.
+
+## License
+
+GPLv3 (see `LICENSE` and `NOTICE`). The Gradle scaffold derives from the Morphe
+patches template; original Kraken rendering code is authored for this project.
+Glisse optical model © 2026 Kelvin Zhang, MIT.
 
 ## Upstream references
-- https://github.com/MorpheApp/morphe-patches/tree/v2.6.0
+
+- https://github.com/MorpheApp/morphe-patches
 - https://github.com/MorpheApp/morphe-patches-template
 - https://github.com/MorpheApp/morphe-manager/blob/main/docs/patching-expert-mode.md
-
-The Gradle build scaffold derives from the GPLv3 Morphe patches template. The included LICENSE and NOTICE apply; original Kraken rendering code is authored for this project.
-
-
-### 0.4.0 preview
-- Native AGSL optical model adapted from [Glisse](https://github.com/0kzh/glisse) (MIT); see `design/GLISSE-LICENSE.txt`.
-- Bounded elastic selection, explicit tap/release pulse, stock Shorts layout reservation, dark Shorts glass, and native miniplayer outline.
-- Experimental **Glass menus and popups** option: Android Dialog/PopupWindow and recognized YouTube in-app bottom sheets use a sampled glass backdrop. Android system chooser and separate apps are outside this patch; protected/SurfaceView video pixels may not be available to the renderer.
-- Video/menu compatibility and visual performance require device testing.
-
-### 0.4.1 regression fix
-- Restore 0.3.4 optical model and lifted expanding selector; independent center/width spring targets avoid crossing/oscillating edge clamps.
-- Avoid globally inflating the bottom UI publisher; target actual Shorts progress/footer/byline controls only when overlapping the available viewport.
-- Menu backdrop recording runs before drawing, not during Drawable.draw. Independent default menu blur of 12 dp; preserve native window background/geometry; suspend navbar composition beneath a visible in-app sheet.
-- Settings organized into Navigation bar, Navbar glass and Menus and popups pages.
-- Device validation remains necessary; separate video surfaces and unrecognized menu layouts can retain native rendering.
-
-### 0.4.2 recording follow-up
-- Menu glass uses an asynchronously acquired pre-modal window snapshot, never recursively draws the player or host view tree. Frozen during menu display, native fallback when capture is unavailable. Menus retain the independent blur and refraction controls.
-- Verified original Shorts binary XML identifies the full native controls overlay (not the video). Apply layout clearance to that overlay and independently correct the progress presenter only if it still overlaps.
-- Contrast-adaptive navbar tint and stronger subtle icon halo; wider elastic selector with reduced vertical overshoot. Device validation remains necessary.
-
-### 0.4.3 surface correction
-- Native menu compositor runs on the actual sheet's RenderNode and remaps near-neutral background pixels to the frozen, blurred and refracted backdrop. It no longer draws an extra outer rounded panel. Foreground colors and native hit targets are retained; rare near-background-color artwork may be affected.
-- Shorts uses the native fragment viewport inset and restores it when leaving Shorts; release clipping only on known footer groups, not the video surface.
-- Unknown layouts and missing captures retain native rendering. Device validation is required.
