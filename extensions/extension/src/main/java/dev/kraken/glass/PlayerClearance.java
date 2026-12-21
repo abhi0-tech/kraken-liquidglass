@@ -223,14 +223,17 @@ final class PlayerClearance {
             if(baseMini<0||current!=appliedMini)baseMini=current;
             // Morphe's barBoundsFor uses max(BAR_MARGIN,bottomUiHeight) below its whole
             // player. Its public setter reapplies coordinated video AND control rectangles.
-            // bottomUiHeight is the total room below the player, so the
-            // capsule's extra height above the native bar must be ADDED
-            // to the native room (or measured straight from the root
-            // bottom to the capsule ceiling), never max()'d with it:
-            // max() left the minimized player under the capsule.
+            // bottomUiHeight is the total room below the player, measured
+            // from the root bottom to the capsule ceiling. The minimal
+            // bar container carries its own bottom padding/progress area
+            // below the visible bar, so reserving the full room left a
+            // ~120 px visible gap over the capsule while the default
+            // miniplayer sits ~65 px above it; trimming 20 dp brings
+            // Minimal/Minimal 2 in line with Default. Never below the
+            // native room Morphe itself asked for.
             root.getLocationInWindow(xy);
             int roomFromBottom=Math.max(0,(int)Math.ceil(xy[1]+root.getHeight()-ceiling));
-            int target=Math.max(baseMini+extra,roomFromBottom);
+            int target=Math.max(baseMini,roomFromBottom-Math.round(20*density));
             if(current!=target){
                 Log.i("KrakenGlass","Miniplayer clearance bottomUiHeight "+current+" -> "+target+" base="+baseMini+" extra="+extra);
                 miniSetHeight.invoke(null,target);

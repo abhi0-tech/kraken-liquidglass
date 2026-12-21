@@ -57,7 +57,9 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     // ~0.8 s (until the 900 ms delayed invalidate finally ran an update).
     private boolean captureBackdropNow;
     private boolean shortsStateInit,lastShortsState;
-    private boolean splashHeld,capsuleShownOnce;
+    private boolean splashHeld,capsuleShownOnce,gateRetryPosted;
+    private long firstEligibleAt,tabCountStableSince;
+    private int lastTabCount=-1;
     // Total room the capsule needs below content, from the root bottom
     // to the capsule top plus margin. Published through the native
     // bottom-UI height hook so every miniplayer type (stock and
@@ -507,6 +509,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     private void restore(){
         saveMotion();
         navigationId++;clearance.restore();bottomRoomPx=0;splashHeld=false;
+        if(!capsuleShownOnce){firstEligibleAt=0;lastTabCount=-1;}
         if(shorts){shorts=false;GlassBridge.setShortsActive(false);}
         removeShield();
         if(glass!=null){
@@ -572,16 +575,21 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     // shown once, so the hierarchy walk never runs during normal use.
     private boolean splashCover(){
         if(root==null||shorts||modal||!(root instanceof ViewGroup))return false;
-        return splashBranch(root,0,new int[]{600});
+        return splashBranch(root,0,new int[]{900});
     }
     private boolean splashBranch(View v,int depth,int[] budget){
-        if(depth>7||budget[0]--<=0||!v.isShown()||v.getAlpha()<0.05f)return false;
-        if(v!=root&&v.getWidth()>=root.getWidth()*0.92f&&v.getHeight()>=root.getHeight()*0.92f
+        if(depth>9||budget[0]--<=0||!v.isShown()||v.getAlpha()<0.05f)return false;
+        if(v!=root&&v.getWidth()>=root.getWidth()*0.92f&&v.getHeight()>=root.getHeight()*0.88f
                 &&!containsView(v,bar,0)){
-            boolean[] flags=new boolean[2]; // splash hint, real content
-            splashLike(v,0,new int[]{80},flags);
-            if(flags[0]&&!flags[1]){
-                if(!splashHeld)Log.i("KrakenGlass","Holding navbar for splash "+v.getClass().getSimpleName());
+            boolean[] flags=new boolean[3]; // splash hint, real content, opaque cover
+            int[] count=new int[1];
+            splashLike(v,0,new int[]{80},flags,count);
+            // The splash logo is custom-drawn, not always an ImageView
+            // with a splash id, so an opaque full-screen branch with a
+            // tiny subtree and no real content also counts as a cover.
+            if(!flags[1]&&count[0]<=20&&(flags[0]||flags[2])){
+                if(!splashHeld)Log.i("KrakenGlass","Holding navbar for splash "+v.getClass().getSimpleName()
+                    +" "+v.getWidth()+"x"+v.getHeight()+" views="+count[0]);
                 return true;
             }
         }
@@ -599,8 +607,15 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         for(int i=0;i<g.getChildCount();i++)if(containsView(g.getChildAt(i),target,depth+1))return true;
         return false;
     }
-    private void splashLike(View v,int depth,int[] budget,boolean[] flags){
+    private void splashLike(View v,int depth,int[] budget,boolean[] flags,int[] count){
         if(depth>6||budget[0]--<=0||!v.isShown())return;
+        count[0]++;
+        if(root!=null&&v.getWidth()>=root.getWidth()*0.92f&&v.getHeight()>=root.getHeight()*0.88f){
+            android.graphics.drawable.Drawable bg=v.getBackground();
+            if(bg instanceof android.graphics.drawable.ColorDrawable
+                    &&(((android.graphics.drawable.ColorDrawable)bg).getColor()>>>24)>200)flags[2]=true;
+            if(!(v instanceof ViewGroup))flags[2]=true; // custom-drawn full-screen leaf
+        }
         String type=v.getClass().getSimpleName();
         String name=type.toLowerCase(java.util.Locale.ROOT);
         try{if(v.getId()>0)name+=" "+v.getResources().getResourceEntryName(v.getId()).toLowerCase(java.util.Locale.ROOT);}
@@ -622,7 +637,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         }
         if(v instanceof ViewGroup){
             ViewGroup g=(ViewGroup)v;
-            for(int i=0;i<g.getChildCount();i++)splashLike(g.getChildAt(i),depth+1,budget,flags);
+            for(int i=0;i<g.getChildCount();i++)splashLike(g.getChildAt(i),depth+1,budget,flags,count);
         }
     }
     @Override public boolean onPreDraw(){
@@ -739,11 +754,30 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             // if native label colours have not flipped yet.
             if(!shorts)navigationDark=PanelGlass.navigationDark(root,bar);
             if(!position()){suspend();retryVisibility();return true;}
-            if(!capsuleShownOnce&&splashCover()){
-                splashHeld=true;suppressNative();
-                if(shield!=null)shield.setVisibility(View.INVISIBLE);
-                if(glass!=null)glass.invalidateSelf();
-                return true;
+            if(!capsuleShownOnce){
+                // First show only: wait out the splash animation. The
+                // cover check alone missed it (custom-drawn logo), so
+                // also require the native bar fully faded in and the
+                // tab set stable — during splash only 4 tabs exist, the
+                // create tab arrives with the feed. Bounded at 2.5 s so
+                // a false positive can never hide the capsule for good.
+                long gateNow=SystemClock.uptimeMillis();
+                if(firstEligibleAt==0)firstEligibleAt=gateNow;
+                if(visibleCount!=lastTabCount){lastTabCount=visibleCount;tabCountStableSince=gateNow;}
+                boolean settling=baseAlpha<0.98f||gateNow-tabCountStableSince<350;
+                if(gateNow-firstEligibleAt<2500&&(settling||splashCover())){
+                    if(!splashHeld)Log.i("KrakenGlass","Holding navbar for splash alpha="+baseAlpha
+                        +" tabs="+visibleCount+" settling="+settling);
+                    splashHeld=true;suppressNative();
+                    if(shield!=null)shield.setVisibility(View.INVISIBLE);
+                    if(glass!=null)glass.invalidateSelf();
+                    if(!gateRetryPosted){
+                        gateRetryPosted=true;
+                        bar.postDelayed(()->{gateRetryPosted=false;
+                            if(bar.isAttachedToWindow())bar.getRootView().postInvalidateOnAnimation();},370);
+                    }
+                    return true;
+                }
             }
             boolean entering=suspended||splashHeld;
             if(splashHeld){splashHeld=false;captureBackdropNow=true;}
