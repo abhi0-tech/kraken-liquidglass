@@ -301,6 +301,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private long lastSurfaceCheck;
     private long lastValidation,lastThemeCheck,lastGeometryChange;
     private float lastContentTop=-1,lastContentBottom=-1,initialContentTop=-1;
+    private boolean seenContent;
     private final float[] contentBounds=new float[2];
     private final Matrix matrix=new Matrix();
     private final int[] xy=new int[2];
@@ -1204,7 +1205,15 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             out[0]=Math.max(0,top-v.getScrollY()-v.getPaddingTop());
             out[1]=Math.min(v.getHeight(),bottom-v.getScrollY()-v.getPaddingTop());
         }
-        if(out[1]<=out[0]){out[0]=0;out[1]=v.getHeight();}
+        // Content entirely outside the shell (speed sheet still below the
+        // screen during entry) is empty bounds at the nearest edge, never
+        // a fake full-height 0..height. The fake 0 poisoned
+        // initialContentTop, so when the real content top (~836) entered,
+        // exit detection read it as "translated far below start" and
+        // restored the panel: glass on the first video (installed late,
+        // content already in) and gone on the second (installed early).
+        out[0]=Math.max(0,Math.min(v.getHeight(),out[0]));
+        out[1]=Math.max(out[0],Math.min(v.getHeight(),out[1]));
     }
     private final WeakHashMap<android.widget.AbsListView,Integer> listColors=new WeakHashMap<>();
     // Quality header/list/rows carry independent opaque plates. Clear them
@@ -1310,9 +1319,13 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             // Sheet is exiting: content has translated well below where it
             // started. Drop the glass instead of leaving a faint empty box.
             // (Absolute top is not a signal: speed content sits low in its
-            // shell from the start.)
-            if(contentBounds[1]-contentBounds[0]<24*density
-                    ||initialContentTop>=0&&contentBounds[0]>initialContentTop+v.getHeight()*.35f){restore(v);return;}
+            // shell from the start.) Empty bounds only mean exit once real
+            // content has been seen; before that the sheet is still
+            // entering from below and must not be restored.
+            boolean validContent=contentBounds[1]-contentBounds[0]>=24*density;
+            if(validContent)seenContent=true;
+            if(seenContent&&(!validContent
+                    ||initialContentTop>=0&&contentBounds[0]>initialContentTop+v.getHeight()*.35f)){restore(v);return;}
             if(xy[0]!=lastX||xy[1]!=lastY||v.getWidth()!=lastW||v.getHeight()!=lastH
                     ||Math.abs(contentBounds[0]-lastContentTop)>0.5f
                     ||Math.abs(contentBounds[1]-lastContentBottom)>0.5f){
@@ -1393,7 +1406,11 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             }
             contentBounds(v,0,contentBounds);
             float contentTop=contentBounds[0],contentBottom=contentBounds[1];
-            if(initialContentTop<0||contentTop<initialContentTop)initialContentTop=contentTop;
+            boolean validContent=contentBottom-contentTop>=24*density;
+            if(validContent){
+                seenContent=true;
+                if(initialContentTop<0||contentTop<initialContentTop)initialContentTop=contentTop;
+            }
             boolean boundsChanged=Math.abs(contentTop-lastContentTop)>0.5f
                 ||Math.abs(contentBottom-lastContentBottom)>0.5f;
             if(boundsChanged)lastGeometryChange=now;
@@ -1405,7 +1422,9 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                 +" frame="+frame.bitmap.getWidth()+"x"+frame.bitmap.getHeight()
                 +" at "+frame.x+","+frame.y+" dark="+dark);
             lastKind=kind;
-            shader.setFloatUniform("sheetTop",kind>=1&&kind<=3?contentTop:0f);
+            // No content in the shell yet (entry): empty mask at the
+            // bottom edge, so no glass box flashes ahead of the sheet.
+            shader.setFloatUniform("sheetTop",kind>=1&&kind<=3?(validContent?contentTop:height):0f);
             // Bottom sheets are bottom-anchored: never let the mask bottom
             // clip the footer/More row when content scrolls under it.
             shader.setFloatUniform("sheetBottom",height);

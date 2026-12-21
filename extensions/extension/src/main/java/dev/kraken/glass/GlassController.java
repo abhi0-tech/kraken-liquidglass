@@ -50,6 +50,13 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     private boolean shieldOwned,shieldMoved,shieldMultiTouch;
     private float shieldDownX,shieldDownY,dragAnchor;
     private long quietUntil;
+    // Set when the page under the bar changes (tab dispatch, entering or
+    // leaving Shorts). The backdrop scene must be re-recorded on the very
+    // next frame, not after the selector settles: deferring it left the
+    // capsule sampling the Shorts black scene over the light feed for
+    // ~0.8 s (until the 900 ms delayed invalidate finally ran an update).
+    private boolean captureBackdropNow;
+    private boolean shortsStateInit,lastShortsState;
     private int shieldDownTab=-1;
     private static final float BAR_PADDING_DP=6f;
     private View root;
@@ -253,7 +260,24 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         if(!clicked||target.isSelected()||target.isActivated())dragWindowX=Float.NaN;
         long spent=SystemClock.uptimeMillis()-started;
         if(spent>=32)Log.i("KrakenGlass","Native tab dispatch "+spent+" ms index="+group.indexOfChild(target));
-        if(clicked){if(glass!=null)glass.foregroundDirty=true;bar.postInvalidateOnAnimation();}
+        if(clicked){
+            if(glass!=null)glass.foregroundDirty=true;
+            captureBackdropNow=true;
+            bar.postInvalidateOnAnimation();
+            // Keep frames coming until the new page, its theme and the
+            // backdrop have all landed. Without this, updates stop when
+            // the pill settles (~410 ms) and nothing re-runs until the
+            // 900 ms delayed invalidate, which is the black-capsule lag.
+            final long deadline=SystemClock.uptimeMillis()+650;
+            Runnable frames=new Runnable(){
+                public void run(){
+                    if(navigationId!=token||!bar.isAttachedToWindow())return;
+                    bar.postInvalidateOnAnimation();
+                    if(SystemClock.uptimeMillis()<deadline)bar.postOnAnimation(this);
+                }
+            };
+            bar.postOnAnimation(frames);
+        }
     }
     private static boolean clickDescendant(View view){
         if(!(view instanceof ViewGroup))return false;
@@ -638,8 +662,13 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(root!=null&&root!=next)restore();
             root=next;
             shorts=PlayerClearance.isShorts(root,bar);GlassBridge.setShortsActive(shorts);
-            if(!shorts&&(!switching||glass==null||!glass.prepared))
-                navigationDark=PanelGlass.navigationDark(root,bar);
+            if(shortsStateInit&&shorts!=lastShortsState)captureBackdropNow=true;
+            shortsStateInit=true;lastShortsState=shorts;
+            // Read the theme on every frame, including mid-switch. Gating
+            // this on !switching kept the Shorts dark tint over the light
+            // feed for 550 ms+; the vote self-corrects on the next frame
+            // if native label colours have not flipped yet.
+            if(!shorts)navigationDark=PanelGlass.navigationDark(root,bar);
             if(!position()){suspend();retryVisibility();return true;}
             boolean entering=suspended; suspended=false;suspendedAt=0;
             suppressNative();
@@ -895,11 +924,14 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             // The new page is sampled as soon as the selector settles, or after a
             // short bounded interval if the user keeps sliding.
             boolean handingOff=SystemClock.uptimeMillis()<c.quietUntil;
-            // Never re-record the backdrop hierarchy mid-slide or mid-drag:
-            // that recording is the most expensive thing in this frame.
-            // The existing scene is reused and recaptured once settled.
-            boolean capture=!prepared||moved||changed
+            // Never re-record the backdrop hierarchy repeatedly mid-slide
+            // or mid-drag: that recording is the most expensive thing in
+            // this frame. The one exception is a page change, where a
+            // single immediate recording is what stops the capsule from
+            // showing the previous page (black after Shorts) until settle.
+            boolean capture=c.captureBackdropNow||!prepared||moved||changed
                 ||(!handingOff&&!crossing&&(settled||(!moving&&!c.pressed&&!c.dragging&&now-lastCapture>=(save?110:42))));
+            if(capture)c.captureBackdropNow=false;
             if(capture){
                 Canvas sc=scene.beginRecording(w,h);
                 try{
