@@ -45,6 +45,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private static final WeakHashMap<View,Long> lastPlayerMenu=new WeakHashMap<>();
     private static final WeakHashMap<View,Long> lastSheetAt=new WeakHashMap<>();
     private static final WeakHashMap<View,Integer> lastSheetHeight=new WeakHashMap<>();
+    private static final WeakHashMap<View,View> mainSheetView=new WeakHashMap<>();
     private static final java.util.regex.Pattern RESOLUTION=java.util.regex.Pattern.compile("(?i)(?<![0-9])[0-9]{3,4}p(?:[0-9]{2})?(?![0-9])");
     private static final java.util.regex.Pattern SPEED=java.util.regex.Pattern.compile("(?i)(?<![0-9.])(?:0[.][0-9]+|[1-8](?:[.][0-9]+)?)[ ]*[x×](?![0-9a-z])");
     private static boolean special(View v){return qualityViews.containsKey(v)||submenus.containsKey(v);}
@@ -904,10 +905,19 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         // compositor + plate clearing) even without label evidence. The
         // previous panel may already be restored by transition time, so
         // this keys off the last installed sheet's time/height, not it.
+        boolean sessionAlive=false;
         if(kind==0){
             Long at=lastSheetAt.get(host);Integer lastH=lastSheetHeight.get(host);
             long nowMs=SystemClock.uptimeMillis();
-            if(at!=null&&lastH!=null&&nowMs-at<5000&&v.getHeight()<lastH-40
+            sessionAlive=at!=null&&nowMs-at<15000;
+            // Identity, not height: quality first installs TALLER than main
+            // (1282 vs 1131) and only later settles shorter, so the old
+            // shorter-than-main rule fired seconds late (glass breaks, then
+            // comes back); track submenu is ~same height as main and never
+            // fired. A different sheet view during a live settings session
+            // is a submenu; returning to main reuses the main view.
+            View mainView=mainSheetView.get(host);
+            if(sessionAlive&&mainView!=null&&v!=mainView
                     &&v.getWidth()>host.getWidth()*.8f
                     &&v.getHeight()>host.getHeight()*.3f&&v.getHeight()<host.getHeight()*.78f){
                 kind=3;
@@ -950,6 +960,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             installed.put(v,panel);byHost.put(host,panel);panel.bind(v);
             if(installed.get(v)!=panel)return false;
             lastSheetAt.put(host,SystemClock.uptimeMillis());lastSheetHeight.put(host,v.getHeight());
+            if(kind==0&&!sessionAlive)mainSheetView.put(host,v);
             Log.i("KrakenGlass","Native menu kind="+kind+" whole="+panel.wholeSheet+" player="+playerMenu+" "+viewTag(v));
             if(panel.wholeSheet)logSheet(v);
             return true;
@@ -1288,6 +1299,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             if(!running)return;
             View v=target.get(),h=host.get();
             if(v==null||h==null||!enabled()||!actuallyVisible(v)){restore(v);return;}
+            lastSheetAt.put(h,SystemClock.uptimeMillis());
             android.view.Choreographer clock=android.view.Choreographer.getInstance();
             if(running)clock.postFrameCallback(this);
             // Track sheet motion on every vsync: if the shell or its content
