@@ -90,6 +90,12 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             &&!containsPlayer(v)&&!comments(v)&&visibleId(v,"bottom_bar_container")==null;
     }
     private static View outerSubmenu(View v,View host,int kind){
+        // Attach to the moving Material sheet, never its stationary coordinator.
+        if(kind==2||kind==3){
+            View moving=visibleId(v,"design_bottom_sheet");
+            if(moving!=null&&submenuBounds(moving,host))v=moving;
+            submenus.put(v,kind);return v;
+        }
         View shell=v;
         for(ViewParent p=v.getParent();p instanceof View;p=p.getParent()){
             View parent=(View)p;
@@ -1039,6 +1045,42 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     // Draw the native foreground through a dedicated RenderNode. The native
     // sheet retains its layout, scrolling, selection, accessibility and input.
     // Recording happens before drawing the foreground to avoid sampling itself.
+    private final WeakHashMap<android.widget.AbsListView,Integer> listColors=new WeakHashMap<>();
+    private void clearQualityRows(View v,int width,int depth){
+        if(depth>14||!v.isShown()||v.getWidth()<width*.65f)return;
+        if(v instanceof android.widget.AbsListView){
+            android.widget.AbsListView list=(android.widget.AbsListView)v;
+            if(list.getCacheColorHint()!=0){
+                if(!listColors.containsKey(list))listColors.put(list,list.getCacheColorHint());
+                list.setCacheColorHint(0);
+            }
+        }
+        Drawable bg=v.getBackground();
+        if(bg!=null&&bg!=nativeGlass&&!(bg instanceof android.graphics.drawable.RippleDrawable)
+                &&!(v instanceof android.widget.ImageView)&&v.getHeight()>12*density){
+            backgrounds.put(v,bg);replaceBackground(v,null);
+        }
+        if(v instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)v;
+            for(int i=0;i<group.getChildCount();i++)clearQualityRows(group.getChildAt(i),width,depth+1);
+        }
+    }
+    // A fixed dialog viewport may host a translated slider/preset group.
+    private float contentTop(View v,int depth){
+        if(depth>8||!(v instanceof ViewGroup))return 0;
+        ViewGroup g=(ViewGroup)v;
+        View body=null;
+        for(int i=0;i<g.getChildCount();i++){
+            View child=g.getChildAt(i);
+            if(child.getVisibility()!=View.VISIBLE||child.getWidth()<v.getWidth()*.75f
+                    ||child.getHeight()<v.getHeight()*.60f)continue;
+            if(body==null||child.getHeight()>body.getHeight())body=child;
+        }
+        if(body==null)return 0;
+        float offset=body.getTranslationY()+Math.max(0,body.getTop()-v.getScrollY()-v.getPaddingTop());
+        return Math.max(0,offset)+contentTop(body,depth+1);
+    }
+    private float lastTop=-1;
     private SheetFinish finish;
     private final class SheetFinish extends Drawable{
         final android.graphics.RenderNode node=new android.graphics.RenderNode("KrakenSheetContent");
@@ -1137,6 +1179,9 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             View child=e.getKey();if(child!=null&&(child.getBackground()==null||child.getBackground()==nativeGlass))replaceBackground(child,e.getValue());
         }
         backgrounds.clear();
+        for(java.util.Map.Entry<android.widget.AbsListView,Integer> e:listColors.entrySet())
+            if(e.getKey()!=null&&e.getKey().getCacheColorHint()==0)e.getKey().setCacheColorHint(e.getValue());
+        listColors.clear();
     }
     private void bind(View v){
         attachNativeBackground(v);
@@ -1162,7 +1207,14 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             boolean videoChanged=vf!=videoFrame;
             int kind=submenus.containsKey(v)?submenus.get(v):qualityViews.containsKey(v)?1:0;
             if(kind==0&&reelHostCached)kind=4;
-            boolean modeChanged=kind!=lastKind;lastKind=kind;
+            if(kind==3&&lastKind!=3){
+                Labels current=new Labels();current.visit(v,0);
+                if(current.kind()==1||registeredQuality(v.getRootView(),h)!=null){submenus.put(v,1);kind=1;}
+            }
+            if(kind==1)clearQualityRows(v,w,0);
+            float top=kind==2||kind==3?Math.min(height-1,contentTop(v,0)):0;
+            boolean modeChanged=kind!=lastKind||lastTop!=top;lastKind=kind;lastTop=top;
+            shader.setFloatUniform("sheetTop",top);
             if(finish!=null){
                 if(v.getForeground()!=finish){restore(v);return true;}
                 finish.record(v);

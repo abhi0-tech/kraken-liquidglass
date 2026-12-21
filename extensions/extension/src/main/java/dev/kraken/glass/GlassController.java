@@ -344,7 +344,59 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         if(bg!=null&&bg.getClass().getName().contains("GlassCapsuleDrawable"))return false;
         return bar.getGlobalVisibleRect(visible)&&visible.width()>0&&visible.height()>0;
     }
+    private int visibleCount;
+    private float pillWidth(){
+        float usable=bounds.width()-4*density*scale;
+        float cell=usable/Math.max(1,visibleCount);
+        return Math.min(usable,Math.max(cell*1.12f,Math.min(cell*1.22f,bounds.height()*1.50f)));
+    }
+    // The visual slots, hit testing and the selected lens share the same centers.
     private void rect(View v,RectF out){
+        nativeRect(v,out);
+        if(visibleCount<2||bounds.isEmpty())return;
+        float cell=tabUnion.width()/visibleCount;
+        int index=Math.max(0,Math.min(visibleCount-1,(int)((out.centerX()-tabUnion.left)/cell)));
+        float edge=2*density*scale+pillWidth()*.5f;
+        float x=bounds.left+edge+(bounds.width()-2*edge)*index/(visibleCount-1);
+        out.offset(x-out.centerX(),bounds.centerY()-out.centerY());
+    }
+    private View findArtwork(View v,boolean label,int depth){
+        if(depth>8||v.getVisibility()!=View.VISIBLE||v.getWidth()==0)return null;
+        if(label&&v instanceof android.widget.TextView&&v.getWidth()>density*18
+            &&((android.widget.TextView)v).getText().length()>1)return v;
+        if(!label&&v instanceof android.widget.ImageView&&v.getWidth()>=16*density&&v.getHeight()>=16*density)return v;
+        if(v instanceof ViewGroup){
+            ViewGroup g=(ViewGroup)v;
+            for(int i=0;i<g.getChildCount();i++){
+                View found=findArtwork(g.getChildAt(i),label,depth+1);
+                if(found!=null)return found;
+            }
+        }
+        return null;
+    }
+    private final RectF artwork=new RectF(),labelBox=new RectF();
+    private void drawIcon(Canvas canvas,View child,int ox,int oy){
+        rect(child,tmp);
+        float x=tmp.centerX(),y=bounds.centerY();
+        nativeRect(child,artwork);
+        View icon=findArtwork(child,false,0),label=findArtwork(child,true,0);
+        float cut=artwork.top+artwork.height()*.68f;
+        if(label!=null){
+            nativeRect(label,labelBox);
+            if(labelBox.top>artwork.centerY()-density*2)cut=labelBox.top;
+        }
+        if(icon!=null){
+            nativeRect(icon,artwork);
+            cut=Math.max(cut,artwork.bottom);
+        }else artwork.bottom=cut;
+        int count=canvas.save();
+        canvas.translate(x-artwork.centerX()-ox,y-artwork.centerY()-oy);
+        // Clip only the optical copy. Keep native labels available to TalkBack.
+        canvas.clipRect(0,0,root.getWidth()+rootXY[0],cut);
+        matrixInWindow(child,viewMatrix);canvas.concat(viewMatrix);
+        child.draw(canvas);canvas.restoreToCount(count);
+    }
+    private void nativeRect(View v,RectF out){
         matrixInWindow(v,viewMatrix);
         out.set(0,0,v.getWidth(),v.getHeight());
         viewMatrix.mapRect(out);
@@ -359,11 +411,11 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     }
     private boolean measureTabs(){
         ViewGroup t=tabs();if(t==null)return false;
-        tabUnion.setEmpty();
+        tabUnion.setEmpty();visibleCount=0;
         for(int i=0;i<t.getChildCount();i++){
             View v=t.getChildAt(i);
             if(v.getVisibility()!=View.VISIBLE||v.getWidth()<=0||v.getHeight()<=0)continue;
-            rect(v,tmp);tabUnion.union(tmp);
+            nativeRect(v,tmp);tabUnion.union(tmp);visibleCount++;
         }
         return !tabUnion.isEmpty();
     }
@@ -740,17 +792,11 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                     slide.reset(c.bounds.left+m.center*c.bounds.width());
                     left.snap(slide.current);right.snap(m.half*c.bounds.width());
                 }
-                float slot=tab.width();
                 float center=Float.isNaN(c.dragWindowX)?tab.centerX():c.dragWindowX;
                 float innerPadding=2*c.density*c.scale;
-                float pillHeight=Math.min(c.bounds.height()-2*innerPadding,tab.height()+6*c.density*c.scale);
+                float pillHeight=c.bounds.height()-2*innerPadding;
                 float minX=c.bounds.left+innerPadding,maxX=c.bounds.right-innerPadding;
-                // At the ends, fit a rounder lens around the actual icon center.
-                // Middle tabs have longer labels and retain the wide capsule.
-                boolean edgeTab=tab.left<=c.tabUnion.left+1f||tab.right>=c.tabUnion.right-1f;
-                float sideRoom=Math.max(1f,Math.min(tab.centerX()-minX,maxX-tab.centerX()));
-                float pillWidth=edgeTab?Math.min(2*sideRoom,Math.max(pillHeight,slot*0.88f))
-                    :Math.min(c.bounds.width()-2*innerPadding,Math.max(slot*1.16f,pillHeight*1.58f));
+                float pillWidth=c.pillWidth();
                 center=Math.max(minX,Math.min(maxX,center));
                 float halfRest=pillWidth/2;
                 if(changed&&!continuing){left.snap(center);right.snap(halfRest);}
@@ -829,9 +875,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                     for(int i=0;i<tabs.getChildCount();i++){
                         View child=tabs.getChildAt(i);
                         if(child.getVisibility()!=View.VISIBLE||child.getWidth()==0)continue;
-                        c.matrixInWindow(child,c.viewMatrix);
-                        int count=ic.save();ic.translate(-ox,-oy);ic.concat(c.viewMatrix);
-                        child.draw(ic);ic.restoreToCount(count);
+                        c.drawIcon(ic,child,ox,oy);
                     }
                 }finally{glyphs.endRecording();}
                 foregroundDirty=false;lastForeground=now;

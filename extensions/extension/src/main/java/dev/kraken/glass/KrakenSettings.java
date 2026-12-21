@@ -273,7 +273,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
                 }).show();return true;
         });maintenance.addPreference(reset);
         PreferenceCategory about=category(page,a,"About");
-        Preference version=new Preference(a);version.setTitle("Version");version.setSummary("0.4.24");
+        Preference version=new Preference(a);version.setTitle("Version");version.setSummary("0.4.25");
         version.setIcon(new GlassIcon(a));version.setSelectable(false);about.addPreference(version);
         Preference github=new Preference(a);github.setTitle("GitHub");github.setIcon(new Mark(a,"link"));
         github.setOnPreferenceClickListener(p->{
@@ -329,7 +329,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
     private static final class Preview extends View implements SharedPreferences.OnSharedPreferenceChangeListener {
         final boolean menu;
         final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
-        final String[] labels={"Home","Shorts","You"};
+
         final boolean dark;
         android.graphics.RuntimeShader lens;
         PanelGlass.Frame scene;
@@ -401,7 +401,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
                 m.setScale(w/scene.bitmap.getWidth(),h/scene.bitmap.getHeight());m.postTranslate(-w*.14f,-h*.1f);texture.setLocalMatrix(m);
                 lens.setInputShader("backdrop",texture);lens.setInputShader("video",texture);
                 lens.setInputShader("scene",new android.graphics.LinearGradient(0,0,1,1,0,0,android.graphics.Shader.TileMode.CLAMP));
-                lens.setFloatUniform("videoBlur",0f);lens.setFloatUniform("videoArea",0,0,0,0);lens.setFloatUniform("hasVideo",0f);
+                lens.setFloatUniform("sheetTop",0f);lens.setFloatUniform("videoBlur",0f);lens.setFloatUniform("videoArea",0,0,0,0);lens.setFloatUniform("hasVideo",0f);
                 lens.setFloatUniform("size",w*.72f,h*.8f);lens.setFloatUniform("density",u);
                 lens.setFloatUniform("radius",18*u);lens.setFloatUniform("opacity",menuOpacity()/100f);
             }else{
@@ -436,8 +436,8 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
                 for(int i=0;i<3;i++){
                     float x=left+cell*(i+.5f);
                     paint.setStyle(i==Math.round(selected)?Paint.Style.FILL:Paint.Style.STROKE);paint.setStrokeWidth(1.6f*u);
-                    c.drawRoundRect(x-7*u,top+bh*.18f,x+7*u,top+bh*.49f,(i+1)*2.5f*u,(i+1)*2.5f*u,paint);
-                    paint.setStyle(Paint.Style.FILL);c.drawText(labels[i],x,top+bh*.83f,paint);
+                    c.drawRoundRect(x-7*u,top+bh*.345f,x+7*u,top+bh*.655f,(i+1)*2.5f*u,(i+1)*2.5f*u,paint);
+                    paint.setStyle(Paint.Style.FILL);
                 }
             }
         }
