@@ -139,7 +139,6 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         }
     }
     private boolean refreshLayer,hadFocus;
-    private int fastBarW,fastBarH;private float fastBarY;
     private WeakReference<View> pendingTab=new WeakReference<>(null);
     private long nextSheetCheck,nextClearance;
     private int hostWidth,hostHeight;
@@ -559,15 +558,6 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 quietUntil=Math.max(quietUntil,checkTime+260);
                 PanelGlass.prioritizeNavigation(currentRoot);
             }
-            // Fast path: geometry is cached from the last full pass, so a
-            // moving pill only pays for its own update, not eligibility,
-            // tab measurement, sheet/clearance checks or shield upkeep.
-            // Any size/translation/root change falls back to the full pass.
-            if(interacting&&active&&glass!=null&&glass.prepared&&focus&&currentRoot==root
-                    &&!refreshLayer&&bar.isShown()&&bar.getWidth()==fastBarW&&bar.getHeight()==fastBarH
-                    &&Math.abs(bar.getTranslationY()-fastBarY)<1f){
-                glass.update();return true;
-            }
             boolean blocking=false;
             boolean navigationQuiet=checkTime<quietUntil&&active&&!shorts&&!previousModal&&!external&&focus&&currentRoot==root&&!refreshLayer;
             if(!interacting&&!navigationQuiet&&(!switching||previousModal||external||shorts||currentRoot!=root||refreshLayer
@@ -687,7 +677,6 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(modal){glass.invalidateSelf();return true;}
             if(!root.hasWindowFocus()&&glass.prepared)return true;
             if(!recoverShorts||SystemClock.uptimeMillis()>recoveryUntil){recoveryUntil=0;recoverShorts=false;}
-            fastBarW=bar.getWidth();fastBarH=bar.getHeight();fastBarY=bar.getTranslationY();
             glass.update();
             if(glass.prepared)retries=0;
             // Clearance is independent of the moving pill; during ordinary tab
@@ -791,7 +780,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         private final android.view.Choreographer.FrameCallback frameTick=new android.view.Choreographer.FrameCallback(){
             @Override public void doFrame(long frameTimeNanos){
                 framePosted=false;
-                if(animating&&c.bar.isAttachedToWindow())c.bar.postInvalidateOnAnimation();
+                if(animating&&c.bar.isAttachedToWindow()){invalidateSelf();c.bar.postInvalidateOnAnimation();}
             }
         };
         private long lastForeground;
@@ -837,7 +826,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             float liftTarget=save?0f:(c.dragging||c.pressed?1f:envelope);
             lift.step(liftTarget,liftTarget>lift.value?24f:19f,dt);
             float l=Math.max(0,Math.min(1,lift.value));
-            boolean moving=lift.moving(liftTarget)||(!save&&c.selectionPulse>0&&elapsed>=0&&elapsed<410);
+            boolean moving=c.pressed||c.dragging||lift.moving(liftTarget)||(!save&&c.selectionPulse>0&&elapsed>=0&&elapsed<410);
             View selected=c.selectedTab();
             if(!Float.isNaN(c.dragWindowX)){
                 ViewGroup group=c.tabs();

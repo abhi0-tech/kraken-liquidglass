@@ -124,9 +124,9 @@ final class GlassShader {
         " float2 votes=vote(float2(0.045,0.18))+vote(float2(0.955,0.18))+vote(float2(0.045,0.49))+vote(float2(0.955,0.49))+vote(float2(0.045,0.81))+vote(float2(0.955,0.81));\n"+
         " if(votes.y<3.5) votes+=vote(float2(0.25,0.32))+vote(float2(0.75,0.32))+vote(float2(0.25,0.68))+vote(float2(0.75,0.68)); float isDark=abs(votes.x)>1.5?step(0.0,votes.x):dark; float surfacePresent=max(step(0.5,forceSurface),smoothstep(0.65,1.9,votes.y));\n"+
         " float lo=min(rgb.r,min(rgb.g,rgb.b)); float hi=max(rgb.r,max(rgb.g,rgb.b)); float neutral=1.0-smoothstep(0.045,0.14,hi-lo);\n"+
-        " float key=mix(smoothstep(0.80,0.97,lo),1.0-smoothstep(0.145,0.27,hi),isDark); if(forceSurface>1.5&&forceSurface<3.5)key=mix(smoothstep(0.94,0.995,lo),1.0-smoothstep(0.055,0.12,hi),isDark); key*=neutral*surfacePresent;\n"+
+        " float key=mix(smoothstep(0.80,0.97,lo),1.0-smoothstep(0.145,0.27,hi),isDark); if(forceSurface>1.5&&forceSurface<3.5)key=mix(smoothstep(0.94,0.995,lo),1.0-smoothstep(0.055,0.12,hi),isDark); if(forceSurface>0.5&&forceSurface<1.5)key=mix(smoothstep(0.75,0.95,lo),1.0-smoothstep(0.20,0.42,hi),isDark); key*=neutral*surfacePresent;\n"+
         " float bottom=sheetBottom>sheetTop?sheetBottom:size.y; float2 h=float2(size.x,bottom-sheetTop)*0.5; float r=min(radius,min(h.x,h.y)); float2 d=p-float2(0.0,sheetTop)-h; float2 q=abs(d)-(h-r); float e=length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;\n"+
-        " float alpha=clamp(0.5-e,0.0,1.0); if(forceSurface>0.5)alpha*=smoothstep(0.15,1.4,votes.y); if(alpha<=0.0)return half4(0.0);\n"+
+        " float alpha=clamp(0.5-e,0.0,1.0); if(alpha<=0.0)return half4(0.0);\n"+
         " float2 n=sign(d)*max(q,0.0); if(length(n)<0.001)n=q.x>q.y?float2(sign(d.x),0.0):float2(0.0,sign(d.y)); n=n/max(length(n),0.001);\n"+
         " float depth=min(22.0*density,0.22*min(size.x,size.y)); float t=clamp(-e/max(depth,1.0),0.0,1.0);\n"+
         " float profile=mix(1.0-sqrt(max(0.0,t*(2.0-t))),pow(1.0-t,1.6),0.52); float bend=min(18.0*density,depth*0.92*strengthScale*profile);\n"+

@@ -1255,6 +1255,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             int kind=submenus.containsKey(v)?submenus.get(v):qualityViews.containsKey(v)?1:0;
             if(kind>=1&&kind<=3)contentBounds(v,0,contentBounds);
             else{contentBounds[0]=0;contentBounds[1]=v.getHeight();}
+            if(kind>=1&&kind<=3&&contentBounds[1]-contentBounds[0]<24*density){restore(v);return;}
             if(xy[0]!=lastX||xy[1]!=lastY||v.getWidth()!=lastW||v.getHeight()!=lastH
                     ||Math.abs(contentBounds[0]-lastContentTop)>0.5f
                     ||Math.abs(contentBounds[1]-lastContentBottom)>0.5f){
@@ -1341,7 +1342,12 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             if(boundsChanged)lastGeometryChange=now;
             lastContentTop=contentTop;lastContentBottom=contentBottom;
             if(kind==1||kind==3)clearQualityRows(v,w,0);
-            boolean modeChanged=kind!=lastKind||boundsChanged;lastKind=kind;
+            boolean modeChanged=kind!=lastKind||boundsChanged;
+            if(kind!=lastKind)Log.i("KrakenGlass","Sheet kind="+kind+" whole="+wholeSheet+" "+viewTag(v)
+                +" content="+Math.round(contentTop)+".."+Math.round(contentBottom)
+                +" frame="+frame.bitmap.getWidth()+"x"+frame.bitmap.getHeight()
+                +" at "+frame.x+","+frame.y+" dark="+dark);
+            lastKind=kind;
             shader.setFloatUniform("sheetTop",contentTop);
             shader.setFloatUniform("sheetBottom",contentBottom);
             if(finish!=null){
