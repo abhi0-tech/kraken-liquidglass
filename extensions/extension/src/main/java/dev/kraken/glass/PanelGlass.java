@@ -896,7 +896,12 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             if(at!=null&&lastH!=null&&nowMs-at<5000&&v.getHeight()<lastH-40
                     &&v.getWidth()>host.getWidth()*.8f
                     &&v.getHeight()>host.getHeight()*.3f&&v.getHeight()<host.getHeight()*.78f){
-                kind=3;submenus.put(v,3);
+                kind=3;
+                // Install directly on the complete Material sheet shell.
+                // Installing on the inner atlk surface first and letting
+                // resync swap to design_bottom_sheet a frame later made
+                // the glass break and come back.
+                v=outerSubmenu(v,host,3);
                 Log.i("KrakenGlass","Player submenu fallback kind=3 "+viewTag(v)+" lastH="+lastH);
             }
         }
@@ -1351,7 +1356,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                 Labels current=new Labels();current.visit(v,0);
                 if(current.kind()==1||registeredQuality(v.getRootView(),h)!=null){submenus.put(v,1);kind=1;}
             }
-            boolean resync=wholeSheet&&now-lastSurfaceCheck>=160&&now-lastGeometryChange>=160;
+            boolean resync=wholeSheet&&kind==1&&now-lastSurfaceCheck>=160&&now-lastGeometryChange>=160;
             if(resync){
                 lastSurfaceCheck=now;
                 View registered=kind==1?registeredQuality(v.getRootView(),h):null;
@@ -1362,7 +1367,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             }
             contentBounds(v,0,contentBounds);
             float contentTop=contentBounds[0],contentBottom=contentBounds[1];
-            if(initialContentTop<0)initialContentTop=contentTop;
+            if(initialContentTop<0||contentTop<initialContentTop)initialContentTop=contentTop;
             boolean boundsChanged=Math.abs(contentTop-lastContentTop)>0.5f
                 ||Math.abs(contentBottom-lastContentBottom)>0.5f;
             if(boundsChanged)lastGeometryChange=now;
