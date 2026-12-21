@@ -563,7 +563,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             }
             if(glass!=null&&refreshLayer){
                 root.getOverlay().remove(glass);root.getOverlay().add(glass);
-                glass.foregroundDirty=true;glass.lastCapture=0;
+                glass.rebuild=true;glass.foregroundDirty=true;glass.lastCapture=0;
             }
             refreshLayer=false;
             if(glass==null){
@@ -573,7 +573,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                     selectionPulse=motion.pulse;glass.continueFrom=motion;glass.seenPulse=motion.pulse;glass.pulseElapsed=motion.pulseElapsed;glass.lift.snap(motion.lift);
                 }
             }
-            if(entering)glass.beginEntry();
+            if(entering){glass.rebuild=true;glass.beginEntry();}
             ensureShield();
             if(shield!=null)shield.setVisibility(modal?View.INVISIBLE:View.VISIBLE);
             if(modal){glass.invalidateSelf();return true;}
@@ -661,7 +661,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             pillNode=new RenderNode("KrakenMovingLens"),glyphs=new RenderNode("KrakenGlyphs");
         private final RuntimeShader baseShader=new RuntimeShader(GlassShader.BAR_LAYER),
             pillShader=new RuntimeShader(GlassShader.PILL_LAYER),glowShader=new RuntimeShader(GlassShader.GLOW);
-        private boolean warpGlyphs,hasPill;
+        private boolean warpGlyphs,hasPill,rebuild;
         private float entryOffset;
         private long entryStart;
         void beginEntry(){
@@ -693,7 +693,11 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             int pad=Math.round(Math.max(36*c.density,c.bounds.height()*0.65f));
             int x=(int)Math.floor(c.bounds.left)-pad,y=(int)Math.floor(c.bounds.top)-pad;
             int width=(int)Math.ceil(c.bounds.right)-x+pad,height=(int)Math.ceil(c.bounds.bottom)-y+pad;
-            boolean moved=x!=ox||y!=oy||width!=w||height!=h;
+            // A retained Java node can lose its GPU display list while hidden.
+            boolean rebuildLayers=rebuild||!scene.hasDisplayList()||!base.hasDisplayList()
+                ||!glyphs.hasDisplayList()||hasPill&&!pillNode.hasDisplayList();
+            rebuild=false;
+            boolean moved=rebuildLayers||x!=ox||y!=oy||width!=w||height!=h;
             ox=x;oy=y;w=width;h=height;
             if(moved||!prepared){
                 scene.setPosition(0,0,w,h);base.setPosition(0,0,w,h);glyphs.setPosition(0,0,w,h);
@@ -793,7 +797,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                     }else c.drawBehind(sc,c.bar,ox,oy,w,h);
                 }
                 finally{scene.endRecording();}
-                if(!prepared||moved){
+                {
                     Canvas bc=base.beginRecording(w,h);
                     try{bc.drawRenderNode(scene);}finally{base.endRecording();}
                 }
