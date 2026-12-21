@@ -286,6 +286,10 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             case MotionEvent.ACTION_POINTER_DOWN:
                 shieldMultiTouch=true;pressed=false;dragging=false;dragWindowX=Float.NaN;break;
             case MotionEvent.ACTION_MOVE:
+                // Keep backdrop capture / sheet scans paused for the whole
+                // drag, not just the first 550 ms after the initial press.
+                PanelGlass.prioritizeNavigation(root);
+                quietUntil=Math.max(quietUntil,SystemClock.uptimeMillis()+260);
                 if(!shieldMultiTouch){
                     float dx=Math.abs(x-shieldDownX),dy=Math.abs(y-shieldDownY);
                     int slop=android.view.ViewConfiguration.get(bar.getContext()).getScaledTouchSlop();
@@ -544,9 +548,19 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             boolean external=PanelGlass.externalPopup(currentRoot);
             long checkTime=SystemClock.uptimeMillis();
             boolean switching=switching(checkTime);
+            // While the pill is under the finger or sliding, every vsync belongs
+            // to the pill. The periodic sheet scan, backdrop capture and
+            // clearance traversals below each walk large parts of YouTube's
+            // hierarchy; running them mid-slide is what capped the pill at
+            // roughly 10 FPS on a 120 Hz display. They resume on settle.
+            boolean interacting=!previousModal&&!external&&(pressed||dragging||(glass!=null&&glass.animating));
+            if(pressed||dragging){
+                quietUntil=Math.max(quietUntil,checkTime+260);
+                PanelGlass.prioritizeNavigation(currentRoot);
+            }
             boolean blocking=false;
             boolean navigationQuiet=checkTime<quietUntil&&active&&!shorts&&!previousModal&&!external&&focus&&currentRoot==root&&!refreshLayer;
-            if(!navigationQuiet&&(!switching||previousModal||external||shorts||currentRoot!=root||refreshLayer
+            if(!interacting&&!navigationQuiet&&(!switching||previousModal||external||shorts||currentRoot!=root||refreshLayer
                     ||checkTime>=nextSheetCheck)){
                 blocking=PanelGlass.shortsSheetOpen(currentRoot);
                 modal=(!external&&PanelGlass.inspect(currentRoot))||blocking;
@@ -593,6 +607,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             }
             if(modal){
                 // Give the native sheet ownership of visibility during its transition.
+                if(glass!=null)glass.animating=false;
                 if(!previousModal){
                     recoverShorts=recent||recoverShorts&&now<recoveryUntil;
                     if(active)suppressNative();
@@ -666,7 +681,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(glass.prepared)retries=0;
             // Clearance is independent of the moving pill; during ordinary tab
             // changes keep the existing mini-player position until the next frame check.
-            if(!navigationQuiet&&(!switching||shorts||checkTime>=nextClearance)){
+            if(!pressed&&!dragging&&!glass.animating&&!navigationQuiet&&(!switching||shorts||checkTime>=nextClearance)){
                 clearance.apply(root,bar,bounds,density,glass.pill.isEmpty()?bounds.top:glass.oy+glass.pill.top);
                 nextClearance=checkTime+80;
             }
@@ -756,6 +771,18 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         private float lastCenter=Float.NaN;
         private final RectF capsule=new RectF(),pill=new RectF(),tab=new RectF();
         private boolean prepared,lastSaving,foregroundDirty=true,wasMoving;
+        // True while the pill is sliding/lifting/entering. The controller
+        // defers its periodic hierarchy scans while this is set, and a
+        // Choreographer callback keeps requesting a frame on every vsync
+        // (whatever the display refresh rate is) until the pill settles.
+        boolean animating;
+        private boolean framePosted;
+        private final android.view.Choreographer.FrameCallback frameTick=new android.view.Choreographer.FrameCallback(){
+            @Override public void doFrame(long frameTimeNanos){
+                framePosted=false;
+                if(animating&&c.bar.isAttachedToWindow())c.bar.postInvalidateOnAnimation();
+            }
+        };
         private long lastForeground;
         private RenderEffect blurEffect;
         private float lastBlur=-1;
@@ -766,7 +793,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         private final Slide slide=new Slide();
         private WeakReference<View> lastTab=new WeakReference<>(null);
         GlassOverlay(GlassController c){this.c=c;}
-        void release(){prepared=false;scene.discardDisplayList();base.discardDisplayList();pillNode.discardDisplayList();glyphs.discardDisplayList();}
+        void release(){prepared=false;animating=false;framePosted=false;android.view.Choreographer.getInstance().removeFrameCallback(frameTick);scene.discardDisplayList();base.discardDisplayList();pillNode.discardDisplayList();glyphs.discardDisplayList();}
         void update(){
             long now=android.view.animation.AnimationUtils.currentAnimationTimeMillis();
             boolean save=c.saving(),changed=save!=lastSaving;lastSaving=save;
@@ -868,8 +895,11 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             // The new page is sampled as soon as the selector settles, or after a
             // short bounded interval if the user keeps sliding.
             boolean handingOff=SystemClock.uptimeMillis()<c.quietUntil;
+            // Never re-record the backdrop hierarchy mid-slide or mid-drag:
+            // that recording is the most expensive thing in this frame.
+            // The existing scene is reused and recaptured once settled.
             boolean capture=!prepared||moved||changed
-                ||(!handingOff&&!crossing&&(settled||now-lastCapture>=(save?110:(moving||c.pressed?120:42))));
+                ||(!handingOff&&!crossing&&(settled||(!moving&&!c.pressed&&!c.dragging&&now-lastCapture>=(save?110:42))));
             if(capture){
                 Canvas sc=scene.beginRecording(w,h);
                 try{
@@ -966,7 +996,14 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 if(t>=1f){entryStart=0;entryOffset=0f;}
             }
             prepared=true;
-            if(moving||entering)c.bar.postInvalidateOnAnimation();
+            animating=moving||entering;
+            if(animating){
+                c.bar.postInvalidateOnAnimation();
+                if(!framePosted){
+                    framePosted=true;
+                    android.view.Choreographer.getInstance().postFrameCallback(frameTick);
+                }
+            }
             if(moving||entering||settled||capture||redrawIcons||configChanged)invalidateSelf();
         }
         @Override public void draw(Canvas canvas){
