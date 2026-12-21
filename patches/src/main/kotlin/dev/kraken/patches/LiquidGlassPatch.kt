@@ -35,6 +35,19 @@ private object QualityListFragment : Fingerprint(
     filters = listOf(app.morphe.patcher.string("VIDEO_QUALITIES_MENU_BOTTOM_SHEET_FRAGMENT"))
 )
 
+// Native bottom-sheet superclass layout, used by advanced quality and
+// modern player flyouts. Runtime classification is limited to menu surfaces.
+private object SheetWindowLayout : Fingerprint(
+    returnType = "V",
+    parameters = listOf(),
+    filters = listOf(
+        methodCall(smali = "Landroid/app/Dialog;->getWindow()Landroid/view/Window;"),
+        methodCall(smali = "Landroid/content/res/TypedArray;->getDimension(IF)F"),
+        methodCall(smali = "Landroid/view/Window;->setLayout(II)V"),
+        methodCall(smali = "Landroid/view/Window;->setBackgroundDrawable(Landroid/graphics/drawable/Drawable;)V")
+    )
+)
+
 private object PivotTouch : Fingerprint(
     definingClass = PIVOT,
     name = "dispatchTouchEvent",
@@ -121,6 +134,25 @@ val liquidGlassPatch = patch(
                     method.addInstructionsAtControlFlowLabel(i,
                         "invoke-static/range {v$register .. v$register}, $BRIDGE->qualityView(Landroid/view/View;)V")
                 }
+            }
+        }
+
+        if (SheetWindowLayout.matchOrNull() != null) {
+            val method = SheetWindowLayout.method
+            val sites = method.instructions.mapIndexedNotNull { i, insn ->
+                val ref = (insn as? com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction)?.reference
+                    as? com.android.tools.smali.dexlib2.iface.reference.MethodReference
+                if (ref?.definingClass == "Landroid/view/Window;" && ref.name == "setBackgroundDrawable") {
+                    when (insn) {
+                        is FiveRegisterInstruction -> i to insn.registerC
+                        is com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction -> i to insn.startRegister
+                        else -> null
+                    }
+                } else null
+            }
+            sites.asReversed().forEach { (i, register) ->
+                method.addInstruction(i + 1,
+                    "invoke-static/range {v$register .. v$register}, $BRIDGE->sheetWindow(Landroid/view/Window;)V")
             }
         }
 

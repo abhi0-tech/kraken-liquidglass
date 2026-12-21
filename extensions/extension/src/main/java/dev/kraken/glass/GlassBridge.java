@@ -27,6 +27,10 @@ public final class GlassBridge {
         try { GlassController.attach(bar); return GlassController.touch(bar, event); }
         catch (RuntimeException | LinkageError e) { Log.w("KrakenGlass", "Touch hook failed", e); return false; }
     }
+    public static void sheetWindow(android.view.Window window){
+        if(Build.VERSION.SDK_INT>=33)try{PanelGlass.sheetWindow(window);}
+        catch(RuntimeException|LinkageError e){Log.w("KrakenGlass","Native submenu window hook unavailable",e);}
+    }
     public static void qualityView(View view){
         if(Build.VERSION.SDK_INT>=33&&view!=null)try{PanelGlass.qualityView(view);}
         catch(RuntimeException|LinkageError e){Log.w("KrakenGlass","Quality sheet hook unavailable",e);}

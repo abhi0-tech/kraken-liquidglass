@@ -41,6 +41,116 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private static final WeakHashMap<View,PanelGlass> installed=new WeakHashMap<>();
     private static final WeakHashMap<View,PanelGlass> byHost=new WeakHashMap<>();
     private static final WeakHashMap<View,Boolean> qualityViews=new WeakHashMap<>();
+    private static final WeakHashMap<View,Integer> submenus=new WeakHashMap<>();
+    private static final WeakHashMap<View,Long> lastPlayerMenu=new WeakHashMap<>();
+    private static final java.util.regex.Pattern RESOLUTION=java.util.regex.Pattern.compile("(?i)(?<![0-9])[0-9]{3,4}p(?:[0-9]{2})?(?![0-9])");
+    private static final java.util.regex.Pattern SPEED=java.util.regex.Pattern.compile("(?i)(?<![0-9.])(?:0[.][0-9]+|[1-8](?:[.][0-9]+)?)[ ]*[x×](?![0-9a-z])");
+    private static boolean special(View v){return qualityViews.containsKey(v)||submenus.containsKey(v);}
+    private static final class Labels{
+        final java.util.HashSet<String> speeds=new java.util.HashSet<>(),qualities=new java.util.HashSet<>();
+        boolean qualityTitle,normal,slider,list;
+        int remaining=120;
+        void read(CharSequence value){
+            if(value==null)return;
+            String text=value.toString();
+            String lower=text.toLowerCase(java.util.Locale.ROOT);
+            qualityTitle|=lower.contains("quality for current video");
+            normal|=lower.equals("normal")||lower.contains("playback speed");
+            java.util.regex.Matcher q=RESOLUTION.matcher(text);
+            while(q.find())qualities.add(q.group().toLowerCase(java.util.Locale.ROOT));
+            java.util.regex.Matcher m=SPEED.matcher(text);
+            while(m.find())speeds.add(m.group().replace(" ","").replace('×','x'));
+        }
+        void visit(View v,int depth){
+            if(remaining--<=0||depth>12||!v.isShown())return;
+            read(v.getContentDescription());
+            if(v instanceof android.widget.TextView)read(((android.widget.TextView)v).getText());
+            slider|=v instanceof android.widget.SeekBar;
+            list|=v instanceof android.widget.AbsListView;
+            if(v instanceof ViewGroup){
+                ViewGroup g=(ViewGroup)v;
+                for(int i=0;i<g.getChildCount()&&remaining>0;i++)visit(g.getChildAt(i),depth+1);
+            }
+        }
+        int kind(){
+            if(qualityTitle&&qualities.size()>=2||list&&qualities.size()>=4)return 1;
+            if(speeds.size()>=4&&(normal||slider)||speeds.size()>=6)return 2;
+            return 0;
+        }
+    }
+    // Promote only an actual bounded submenu. The watch/Shorts page, comments
+    // and any branch containing a media surface are explicitly excluded.
+    private static boolean submenuBounds(View v,View host){
+        return v!=host&&v instanceof ViewGroup&&actuallyVisible(v)&&validSurface(v,host)
+            &&!containsPlayer(v)&&!comments(v)&&visibleId(v,"bottom_bar_container")==null;
+    }
+    private static View outerSubmenu(View v,View host,int kind){
+        View shell=v;
+        for(ViewParent p=v.getParent();p instanceof View;p=p.getParent()){
+            View parent=(View)p;
+            if(parent==host||parent==v.getRootView()||!submenuBounds(parent,host)
+                    ||parent.getWidth()>v.getWidth()*1.18f||parent.getHeight()>v.getHeight()*1.45f)break;
+            shell=parent;
+        }
+        submenus.put(shell,kind);
+        return shell;
+    }
+    private static View typedSubmenu(View v,View host,int depth,int[] budget){
+        if(depth>10||budget[0]--<=0||!(v instanceof ViewGroup)||!actuallyVisible(v))return null;
+        // Do not inspect the actual host decor, only its bounded sheet descendants.
+        if(v!=v.getRootView()&&submenuBounds(v,host)){
+            Labels labels=new Labels();labels.visit(v,0);
+            int kind=labels.kind();
+            if(kind!=0)return outerSubmenu(v,host,kind);
+        }
+        ViewGroup g=(ViewGroup)v;
+        for(int i=g.getChildCount()-1;i>=0;i--){
+            View hit=typedSubmenu(g.getChildAt(i),host,depth+1,budget);
+            if(hit!=null)return hit;
+        }
+        return null;
+    }
+    private static View submenuSurface(View root,View host){
+        View quality=registeredQuality(root,host);
+        if(quality!=null)return outerSubmenu(quality,host,1);
+        // A registered submenu stays selected while its native rows recycle.
+        for(View v:submenus.keySet())
+            if(v!=null&&v.getRootView()==root.getRootView()&&submenuBounds(v,host))return v;
+        Long last=lastPlayerMenu.get(host);
+        if(root.getRootView()==host.getRootView()&&(last==null||SystemClock.uptimeMillis()-last>=4000))return null;
+        for(String id:POPUP_SHEETS){
+            View v=visibleId(root,id);
+            if(v==null)continue;
+            View match=typedSubmenu(v,host,0,new int[]{28});
+            if(match!=null)return match;
+            if(root.getRootView()!=host.getRootView()&&last!=null&&SystemClock.uptimeMillis()-last<4000){
+                View bounded=submenuBounds(v,host)?v:v instanceof ViewGroup?boundedChild((ViewGroup)v,host,0):null;
+                if(bounded!=null&&submenuBounds(bounded,host)&&!heading(bounded,"Comments")
+                        &&!heading(bounded,"Quality")&&!heading(bounded,"Playback speed")
+                        &&visibleId(bounded,"unified_share_panel")==null)
+                    return outerSubmenu(bounded,host,3);
+            }
+        }
+        if(root.getRootView()!=host.getRootView()||last!=null&&SystemClock.uptimeMillis()-last<4000)
+            return typedSubmenu(root,host,0,new int[]{100});
+        return null;
+    }
+    // Common native bottom-sheet Window layout hook. It only observes the
+    // existing decor and never creates a window or changes its sizing.
+    static void sheetWindow(Window w){
+        if(!enabled()||w==null)return;
+        Activity a=owner(w.getContext());if(a==null)return;
+        View decor=w.getDecorView(),host=a.getWindow().getDecorView();
+        if(decor==host)return;
+        resumed(a);
+        if(watchedWindows.put(decor,true)!=null)return;
+        watchPopup(decor,host,()->decor.isAttachedToWindow(),true,w,true);
+        decor.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+            public void onViewAttachedToWindow(View v){}
+            public void onViewDetachedFromWindow(View v){watchedWindows.remove(v);v.removeOnAttachStateChangeListener(this);}
+        });
+    }
+    private static final WeakHashMap<View,Boolean> watchedWindows=new WeakHashMap<>();
     static void qualityView(View v){
         if(!enabled()||qualityViews.containsKey(v))return;
         Activity a=owner(v.getContext());if(a==null)return;
@@ -69,7 +179,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                     if(b!=null&&v.getRootView()!=host.getRootView()&&!b.externalOpen(host))
                         freeze(host,v.getRootView());
                     if(b!=null&&b.externalOpen(host))b.captureWindow(100);
-                    done=install(v,host);
+                    done=install(outerSubmenu(v,host,1),host);
                 }
                 if(done&&observer.isAlive())observer.removeOnPreDrawListener(this);
                 return true;
@@ -98,7 +208,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private BitmapShader backdrop,videoShader;
     private final WeakHashMap<View,Drawable> backgrounds=new WeakHashMap<>();
     private GlassBackground nativeGlass;
-    private boolean running;
+    private boolean running,playerSettings;
     private long lastValidation;
     private final Matrix matrix=new Matrix();
     private final int[] xy=new int[2];
@@ -354,6 +464,9 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     // Show hooks sometimes run before the sheet has measured. Observe only
     // until a bounded native surface is available; remove the observer afterwards.
     private static void watchPopup(View decor,View host,java.util.function.BooleanSupplier showing,boolean dialog,Window window){
+        watchPopup(decor,host,showing,dialog,window,false);
+    }
+    private static void watchPopup(View decor,View host,java.util.function.BooleanSupplier showing,boolean dialog,Window window,boolean submenuOnly){
         decor.post(()->{
             ViewTreeObserver observer=decor.getViewTreeObserver();
             if(!observer.isAlive())return;
@@ -367,7 +480,12 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                             if(decor.getRootView()==host.getRootView()){
                                 observer.removeOnPreDrawListener(this);return true;
                             }
-                            View sheet=registeredQuality(decor,host);
+                            View sheet=submenuSurface(decor,host);
+                            if(submenuOnly){
+                                if(sheet==null)return true;
+                                Backdrop b=backdrops.get(host);
+                                if(b!=null&&!b.externalOpen(host))freeze(host,decor);
+                            }
                             if(sheet==null)sheet=findSheet(decor);
                             if(sheet==null)sheet=engagementSurface(decor,host);
                             if(sheet==null)sheet=findSheet(decor,POPUP_SHEETS);
@@ -493,10 +611,16 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         return null;
     }
     private static View findSheet(View root){
-        View quality=registeredQuality(root,root);
-        if(quality!=null)return quality;
         View menu=findSheet(root,SHEETS);
-        if(menu!=null)return menu;
+        if(menu!=null){
+            // A player settings wrapper can be reused for a second screen.
+            Labels labels=new Labels();labels.visit(menu,0);
+            int kind=labels.kind();
+            if(kind!=0&&submenuBounds(menu,root))return outerSubmenu(menu,root,kind);
+            return menu;
+        }
+        View sub=submenuSurface(root,root);
+        if(sub!=null)return sub;
         if(root.getWidth()>root.getHeight()){
             View landscape=findSheet(root,POPUP_SHEETS);
             if(landscape!=null&&landscape.getWidth()<root.getWidth()*0.82f
@@ -600,6 +724,20 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private static boolean install(View v,View host){
         if(!enabled()||v==host||!v.isAttachedToWindow()||!v.isHardwareAccelerated()||v.getWidth()<80||v.getHeight()<48)return false;
         if(!safePanel(v,host))return false;
+        // Detect a quality or speed sheet even when a native show hook selects
+        // the generic bounded surface first.
+        if(!special(v)){
+            Labels labels=new Labels();labels.visit(v,0);
+            int kind=labels.kind();
+            if(kind!=0&&submenuBounds(v,host))v=outerSubmenu(v,host,kind);
+        }
+        boolean playerMenu=heading(v,"Quality")&&heading(v,"Playback speed");
+        int playerId=viewId(v,"player_settings_menu");
+        for(View n=v;n!=null&&n!=host&&!playerMenu;){
+            playerMenu=playerId!=0&&n.getId()==playerId;
+            ViewParent parent=n.getParent();n=parent instanceof View?(View)parent:null;
+        }
+        if(playerMenu)lastPlayerMenu.put(host,SystemClock.uptimeMillis());
         PanelGlass previous=byHost.get(host);
         if(previous!=null){
             View old=previous.target.get();
@@ -607,7 +745,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             // Never layer glass on a parent and its child; keep the existing
             // actual native surface for the lifetime of this popup.
             if(old!=null&&actuallyVisible(old)&&(ancestor(old,v)||ancestor(v,old))
-                    &&!qualityViews.containsKey(v))return true;
+                    &&!special(v))return true;
             previous.restore(old);
         }
         if(installed.containsKey(v))return true;
@@ -619,7 +757,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             frame=new Frame(solid,pos[0],pos[1],host.getWidth(),host.getHeight());
         }
         try{
-            PanelGlass panel=new PanelGlass(v,host,frame);
+            PanelGlass panel=new PanelGlass(v,host,frame);panel.playerSettings=playerMenu;
             installed.put(v,panel);byHost.put(host,panel);panel.bind(v);
             if(installed.get(v)!=panel)return false;
             Log.i("KrakenGlass","Single native menu "+v.getClass().getName()+" "+v.getWidth()+"x"+v.getHeight());
@@ -758,7 +896,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         if(comments(v))return false;
         if(v.getRootView()!=host.getRootView()&&comments(v.getRootView()))return false;
         // Only the native list registered by the quality fragment is allowed.
-        if(qualityViews.containsKey(v))return true;
+        if(special(v))return true;
         if((visibleId(v,"shorts_engagement_panel_top_bar")!=null||visibleId(v,"engagement_panel_top_bar")!=null)&&shortsDescription(v.getRootView(),host)==v)return true;
         if(v.getRootView()!=host.getRootView()){
             View panel=visibleId(v,"engagement_panel");
@@ -803,7 +941,14 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         }
         // The quality list has independent header/list backgrounds; composite
         // the whole registered surface so opaque child rows cannot hide the glass.
-        if(qualityViews.containsKey(v)||hardwareMenu(v)||paintedContent(v,0)||v.getRootView()!=host.get()&&v.getHeight()<240f*density)return;
+        if(special(v)){
+            // Remove full-size opaque child plates, leaving control chips, row
+            // selectors, text and icons intact. Remaining neutral background
+            // pixels are keyed out by the whole-surface compositor.
+            clearDominant(v,v,0);
+            return;
+        }
+        if(hardwareMenu(v)||paintedContent(v,0)||v.getRootView()!=host.get()&&v.getHeight()<240f*density)return;
         // Prefer replacing a real native panel drawable. No RenderEffect is
         // applied to glyphs/icons in this path, including white share-app logos.
         boolean found=visibleBackground(v);
@@ -843,10 +988,11 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private void restore(View v){
         running=false;android.view.Choreographer.getInstance().removeFrameCallback(tick);
         if(observer!=null&&observer.isAlive())observer.removeOnPreDrawListener(this);
-        observer=null;View h=host.get();if(h!=null&&byHost.get(h)==this)byHost.remove(h);
+        observer=null;View h=host.get();if(h!=null&&playerSettings)lastPlayerMenu.put(h,SystemClock.uptimeMillis());
+        if(h!=null&&byHost.get(h)==this)byHost.remove(h);
         if(v!=null){
             v.removeOnAttachStateChangeListener(this);
-            if(installed.get(v)==this){installed.remove(v);if(nativeGlass==null)v.setRenderEffect(null);}
+            if(installed.get(v)==this){installed.remove(v);submenus.remove(v);if(nativeGlass==null)v.setRenderEffect(null);}
         }
         for(java.util.Map.Entry<View,Drawable> e:new java.util.ArrayList<>(backgrounds.entrySet())){
             View child=e.getKey();if(child!=null&&(child.getBackground()==null||child.getBackground()==nativeGlass))replaceBackground(child,e.getValue());
@@ -897,6 +1043,8 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             shader.setFloatUniform("size",w,height);shader.setFloatUniform("density",density);
             shader.setFloatUniform("radius",Math.min(24*density,height*0.5f));
             shader.setFloatUniform("dark",dark?1:0);
+            Integer submenu=submenus.get(v);
+            shader.setFloatUniform("forceSurface",submenu==null?(qualityViews.containsKey(v)?1f:0f):submenu.floatValue());
             shader.setFloatUniform("strengthScale",KrakenSettings.menuStrength()/100f);
             shader.setFloatUniform("chromatic",KrakenSettings.chromatic()?1:0);
             shader.setFloatUniform("opacity",KrakenSettings.menuOpacity()/100f);
