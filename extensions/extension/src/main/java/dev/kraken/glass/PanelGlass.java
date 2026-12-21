@@ -295,7 +295,9 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private boolean running,playerSettings,reelHostCached,wholeSheet; private int lastKind=-1;
     private RenderEffect sheetEffect;
     private long lastSurfaceCheck;
-    private long lastValidation;
+    private long lastValidation,lastThemeCheck,lastGeometryChange;
+    private float lastContentTop=-1,lastContentBottom=-1;
+    private final float[] contentBounds=new float[2];
     private final Matrix matrix=new Matrix();
     private final int[] xy=new int[2];
     private final float density;
@@ -1115,6 +1117,51 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             for(int i=0;i<group.getChildCount();i++)clearPlates(group.getChildAt(i),width,depth+1);
         }
     }
+    // The outer shell can be a stationary full-height coordinator while the
+    // actual sheet content (slider/grid, header/list) translates inside it
+    // during drag/expand. Track the dominant body's bounds so the glass
+    // box moves with the text instead of staying at its install position.
+    private void contentBounds(View v,int depth,float[] out){
+        out[0]=0;out[1]=v.getHeight();
+        if(depth>8||!(v instanceof ViewGroup))return;
+        ViewGroup g=(ViewGroup)v;View body=null;
+        for(int i=0;i<g.getChildCount();i++){
+            View child=g.getChildAt(i);
+            if(child.getVisibility()!=View.VISIBLE||child.getWidth()<v.getWidth()*.75f
+                    ||child.getHeight()<v.getHeight()*.60f)continue;
+            if(body==null||child.getHeight()>body.getHeight())body=child;
+        }
+        if(body==null)return;
+        float offset=body.getTranslationY()+body.getTop()-v.getScrollY()-v.getPaddingTop();
+        float[] contentTmp=new float[2];
+        contentBounds(body,depth+1,contentTmp);
+        out[0]=Math.max(0,offset+contentTmp[0]);
+        out[1]=Math.min(v.getHeight(),offset+contentTmp[1]);
+        if(out[1]<=out[0]){out[0]=0;out[1]=v.getHeight();}
+    }
+    private final WeakHashMap<android.widget.AbsListView,Integer> listColors=new WeakHashMap<>();
+    // Quality header/list/rows carry independent opaque plates. Clear them
+    // (restored on dismiss) so the glass shows through instead of black.
+    private void clearQualityRows(View v,int width,int depth){
+        if(depth>14||!v.isShown()||v.getWidth()<width*.65f)return;
+        if(v instanceof android.widget.AbsListView){
+            android.widget.AbsListView list=(android.widget.AbsListView)v;
+            if(list.getCacheColorHint()!=0){
+                if(!listColors.containsKey(list))listColors.put(list,list.getCacheColorHint());
+                list.setCacheColorHint(0);
+            }
+        }
+        Drawable bg=v.getBackground();
+        if(bg!=null&&bg!=nativeGlass&&!(bg instanceof android.graphics.drawable.RippleDrawable)
+                &&!(v instanceof android.widget.ImageView)&&v.getHeight()>12*density
+                &&!backgrounds.containsKey(v)){
+            backgrounds.put(v,bg);replaceBackground(v,null);
+        }
+        if(v instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)v;
+            for(int i=0;i<group.getChildCount();i++)clearQualityRows(group.getChildAt(i),width,depth+1);
+        }
+    }
     private SheetFinish finish;
     private final class SheetFinish extends Drawable{
         final android.graphics.RenderNode node=new android.graphics.RenderNode("KrakenSheetContent");
@@ -1184,7 +1231,20 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             View v=target.get(),h=host.get();
             if(v==null||h==null||!enabled()||!actuallyVisible(v)){restore(v);return;}
             android.view.Choreographer clock=android.view.Choreographer.getInstance();
-            if(time+500000L<due){clock.postFrameCallback(this);return;}
+            if(running)clock.postFrameCallback(this);
+            // Track sheet motion on every vsync: if the shell or its content
+            // moved/resized, redraw so the glass box follows the text.
+            v.getLocationOnScreen(xy);
+            int kind=submenus.containsKey(v)?submenus.get(v):qualityViews.containsKey(v)?1:0;
+            if(kind>=1&&kind<=3)contentBounds(v,0,contentBounds);
+            else{contentBounds[0]=0;contentBounds[1]=v.getHeight();}
+            if(xy[0]!=lastX||xy[1]!=lastY||v.getWidth()!=lastW||v.getHeight()!=lastH
+                    ||Math.abs(contentBounds[0]-lastContentTop)>0.5f
+                    ||Math.abs(contentBounds[1]-lastContentBottom)>0.5f){
+                lastGeometryChange=SystemClock.uptimeMillis();
+                v.invalidate();
+            }
+            if(time+500000L<due)return;
             Backdrop b=backdrops.get(h);
             boolean live=false;
             if(b!=null){
@@ -1194,7 +1254,6 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             if(live||videoFrame!=null)v.invalidate();
             long period=live?16666667L:83333333L;
             due=due==0||time-due>=period?time+period:due+period;
-            if(running)clock.postFrameCallback(this);
         }
     };
     private void restore(View v){
@@ -1216,7 +1275,9 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             View child=e.getKey();if(child!=null&&(child.getBackground()==null||child.getBackground()==nativeGlass))replaceBackground(child,e.getValue());
         }
         backgrounds.clear();
-
+        for(java.util.Map.Entry<android.widget.AbsListView,Integer> e:listColors.entrySet())
+            if(e.getKey()!=null&&e.getKey().getCacheColorHint()==0)e.getKey().setCacheColorHint(e.getValue());
+        listColors.clear();
     }
     private void bind(View v){
         attachNativeBackground(v);
@@ -1230,14 +1291,14 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         View v=target.get(),h=host.get();
         if(v==null||h==null||!enabled()||!actuallyVisible(v)){restore(v);return true;}
         long now=SystemClock.uptimeMillis();
-        if(now-lastValidation>=100){lastValidation=now;if(!safePanel(v,h)){restore(v);return true;}}
+        if(now-lastValidation>=(wholeSheet?500:100)){lastValidation=now;if(!safePanel(v,h)){restore(v);return true;}}
         try{
             int w=v.getWidth(),height=v.getHeight();if(w<=0||height<=0)return true;
             v.getLocationOnScreen(xy);int x=xy[0],y=xy[1];
             Backdrop b=backdrops.get(h);
             Frame fresh=b==null?null:b.clean;VideoFrame vf=b==null?null:b.video;
-            boolean nextDark=probablyDark(v,h);
-            boolean themeChanged=nextDark!=dark;dark=nextDark;
+            boolean themeChanged=false;
+            if(now-lastThemeCheck>=500){lastThemeCheck=now;boolean nextDark=probablyDark(v,h);themeChanged=nextDark!=dark;dark=nextDark;}
             if(fresh!=null&&fresh!=requested&&fresh.w==h.getWidth()&&fresh.h==h.getHeight())soften(fresh);
             boolean videoChanged=vf!=videoFrame;
             int kind=submenus.containsKey(v)?submenus.get(v):qualityViews.containsKey(v)?1:0;
@@ -1246,7 +1307,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                 Labels current=new Labels();current.visit(v,0);
                 if(current.kind()==1||registeredQuality(v.getRootView(),h)!=null){submenus.put(v,1);kind=1;}
             }
-            boolean resync=wholeSheet&&now-lastSurfaceCheck>=160;
+            boolean resync=wholeSheet&&now-lastSurfaceCheck>=160&&now-lastGeometryChange>=160;
             if(resync){
                 lastSurfaceCheck=now;
                 View registered=kind==1?registeredQuality(v.getRootView(),h):null;
@@ -1255,8 +1316,17 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                     complete.post(()->{if(actuallyVisible(complete))install(complete,h);});
                 }
             }
-            boolean modeChanged=kind!=lastKind;lastKind=kind;
-            shader.setFloatUniform("sheetTop",0f);
+            if(kind>=1&&kind<=3)contentBounds(v,0,contentBounds);
+            else{contentBounds[0]=0;contentBounds[1]=height;}
+            float contentTop=contentBounds[0],contentBottom=contentBounds[1];
+            boolean boundsChanged=Math.abs(contentTop-lastContentTop)>0.5f
+                ||Math.abs(contentBottom-lastContentBottom)>0.5f;
+            if(boundsChanged)lastGeometryChange=now;
+            lastContentTop=contentTop;lastContentBottom=contentBottom;
+            if(kind==1)clearQualityRows(v,w,0);
+            boolean modeChanged=kind!=lastKind||boundsChanged;lastKind=kind;
+            shader.setFloatUniform("sheetTop",contentTop);
+            shader.setFloatUniform("sheetBottom",contentBottom);
             if(finish!=null){
                 if(v.getForeground()!=finish){restore(v);return true;}
                 finish.record(v);

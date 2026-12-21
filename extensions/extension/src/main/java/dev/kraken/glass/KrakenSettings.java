@@ -273,7 +273,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
                 }).show();return true;
         });maintenance.addPreference(reset);
         PreferenceCategory about=category(page,a,"About");
-        Preference version=new Preference(a);version.setTitle("Version");version.setSummary("0.4.27");
+        Preference version=new Preference(a);version.setTitle("Version");version.setSummary("0.4.28");
         version.setIcon(new GlassIcon(a));version.setSelectable(false);about.addPreference(version);
         Preference github=new Preference(a);github.setTitle("GitHub");github.setIcon(new Mark(a,"link"));
         github.setOnPreferenceClickListener(p->{
@@ -401,7 +401,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
                 m.setScale(w/scene.bitmap.getWidth(),h/scene.bitmap.getHeight());m.postTranslate(-w*.14f,-h*.1f);texture.setLocalMatrix(m);
                 lens.setInputShader("backdrop",texture);lens.setInputShader("video",texture);
                 lens.setInputShader("scene",new android.graphics.LinearGradient(0,0,1,1,0,0,android.graphics.Shader.TileMode.CLAMP));
-                lens.setFloatUniform("sheetTop",0f);lens.setFloatUniform("videoBlur",0f);lens.setFloatUniform("videoArea",0,0,0,0);lens.setFloatUniform("hasVideo",0f);
+                lens.setFloatUniform("sheetTop",0f);lens.setFloatUniform("sheetBottom",h*.8f);lens.setFloatUniform("videoBlur",0f);lens.setFloatUniform("videoArea",0,0,0,0);lens.setFloatUniform("hasVideo",0f);
                 lens.setFloatUniform("size",w*.72f,h*.8f);lens.setFloatUniform("density",u);
                 lens.setFloatUniform("radius",18*u);lens.setFloatUniform("opacity",menuOpacity()/100f);
             }else{

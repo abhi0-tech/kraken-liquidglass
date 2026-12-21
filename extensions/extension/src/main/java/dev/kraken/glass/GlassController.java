@@ -139,6 +139,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         }
     }
     private boolean refreshLayer,hadFocus;
+    private int fastBarW,fastBarH;private float fastBarY;
     private WeakReference<View> pendingTab=new WeakReference<>(null);
     private long nextSheetCheck,nextClearance;
     private int hostWidth,hostHeight;
@@ -326,7 +327,14 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 shieldOwned=false;pressed=false;dragging=false;dragWindowX=Float.NaN;lastDragTab=-1;break;
             default:break;
         }
-        bar.postInvalidateOnAnimation();return true;
+        invalidatePillRegion();return true;
+    }
+    // Invalidate only the pill's damage region, not the whole bar/overlay.
+    // Full-width damage forces YouTube's feed hierarchy to re-record every
+    // frame the pill moves, which is the remaining frame-rate cap.
+    private void invalidatePillRegion(){
+        if(glass!=null&&glass.prepared&&root!=null)glass.invalidatePillRegion();
+        else bar.postInvalidateOnAnimation();
     }
     private static final class TouchShield extends View{
         final GlassController controller;
@@ -558,6 +566,15 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 quietUntil=Math.max(quietUntil,checkTime+260);
                 PanelGlass.prioritizeNavigation(currentRoot);
             }
+            // Fast path: geometry is cached from the last full pass, so a
+            // moving pill only pays for its own update, not eligibility,
+            // tab measurement, sheet/clearance checks or shield upkeep.
+            // Any size/translation/root change falls back to the full pass.
+            if(interacting&&active&&glass!=null&&glass.prepared&&focus&&currentRoot==root
+                    &&!refreshLayer&&bar.isShown()&&bar.getWidth()==fastBarW&&bar.getHeight()==fastBarH
+                    &&Math.abs(bar.getTranslationY()-fastBarY)<1f){
+                glass.update();return true;
+            }
             boolean blocking=false;
             boolean navigationQuiet=checkTime<quietUntil&&active&&!shorts&&!previousModal&&!external&&focus&&currentRoot==root&&!refreshLayer;
             if(!interacting&&!navigationQuiet&&(!switching||previousModal||external||shorts||currentRoot!=root||refreshLayer
@@ -677,6 +694,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(modal){glass.invalidateSelf();return true;}
             if(!root.hasWindowFocus()&&glass.prepared)return true;
             if(!recoverShorts||SystemClock.uptimeMillis()>recoveryUntil){recoveryUntil=0;recoverShorts=false;}
+            fastBarW=bar.getWidth();fastBarH=bar.getHeight();fastBarY=bar.getTranslationY();
             glass.update();
             if(glass.prepared)retries=0;
             // Clearance is independent of the moving pill; during ordinary tab
@@ -777,12 +795,34 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         // (whatever the display refresh rate is) until the pill settles.
         boolean animating;
         private boolean framePosted;
+        private final Rect lastDamage=new Rect(),damage=new Rect();
+        private float lastDamageCenter=Float.NaN;
         private final android.view.Choreographer.FrameCallback frameTick=new android.view.Choreographer.FrameCallback(){
             @Override public void doFrame(long frameTimeNanos){
                 framePosted=false;
-                if(animating&&c.bar.isAttachedToWindow())c.bar.postInvalidateOnAnimation();
+                if(animating&&c.bar.isAttachedToWindow())invalidatePillRegion();
             }
         };
+        void invalidatePillRegion(){
+            if(c.root==null||pill.isEmpty()){invalidateSelf();return;}
+            int pad=Math.round(6*c.density);
+            damage.set(Math.round(pill.left+ox-c.rootXY[0])-pad,
+                Math.round(pill.top+oy-c.rootXY[1]+entryOffset)-pad,
+                Math.round(pill.right+ox-c.rootXY[0])+pad,
+                Math.round(pill.bottom+oy-c.rootXY[1]+entryOffset)+pad);
+            float center=pill.centerX();
+            if(lastDamage.isEmpty()){c.root.invalidate(damage);}
+            else{
+                Rect union=new Rect(lastDamage);union.union(damage);
+                // Expand by predicted travel so the next frame's pill is
+                // inside this frame's damage region and never clipped.
+                float velocity=Float.isNaN(lastDamageCenter)?0:Math.abs(center-lastDamageCenter);
+                int expandX=Math.round(28*c.density+velocity*2f);
+                union.inset(-expandX,-Math.round(14*c.density));
+                c.root.invalidate(union);
+            }
+            lastDamage.set(damage);lastDamageCenter=center;
+        }
         private long lastForeground;
         private RenderEffect blurEffect;
         private float lastBlur=-1;
@@ -843,7 +883,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(selected==null&&lastTab.get()!=null&&lastTab.get().getParent()==c.tabs()&&lastTab.get().isShown())
                 selected=lastTab.get();
             if(selected!=null){
-                c.rect(selected,tab);
+                if(Float.isNaN(c.dragWindowX))c.rect(selected,tab);
                 boolean continuing=continueFrom!=null;
                 if(continuing){
                     MotionState m=continueFrom;continueFrom=null;
@@ -934,7 +974,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             }
             // Native artwork is recorded only when it changes. The pill will
             // sample this same artwork and the actual base glass underneath it.
-            boolean redrawIcons=!prepared||moved||foregroundDirty||settled||(!moving&&now-lastForeground>=180);
+            boolean redrawIcons=!prepared||moved||settled||(!moving&&!c.pressed&&!c.dragging&&(foregroundDirty||now-lastForeground>=180));
             if(redrawIcons){
                 ViewGroup tabs=c.tabs();
                 Canvas ic=glyphs.beginRecording(w,h);
@@ -995,16 +1035,17 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 entryOffset=Math.max(c.bounds.height()+c.density*12,c.rootXY[1]+c.root.getHeight()-c.bounds.top)*remain*remain*remain;
                 if(t>=1f){entryStart=0;entryOffset=0f;}
             }
+            boolean wasPrepared=prepared;
             prepared=true;
             animating=moving||entering;
-            if(animating){
-                c.bar.postInvalidateOnAnimation();
-                if(!framePosted){
-                    framePosted=true;
-                    android.view.Choreographer.getInstance().postFrameCallback(frameTick);
-                }
+            if(animating&&!framePosted){
+                framePosted=true;
+                android.view.Choreographer.getInstance().postFrameCallback(frameTick);
             }
-            if(moving||entering||settled||capture||redrawIcons||configChanged)invalidateSelf();
+            if(!wasPrepared||entering||settled||capture||redrawIcons||configChanged||moved){
+                lastDamage.setEmpty();lastDamageCenter=Float.NaN;
+                invalidateSelf();
+            }else if(moving)invalidatePillRegion();
         }
         @Override public void draw(Canvas canvas){
             if(c.modal||c.suspended||!prepared||!canvas.isHardwareAccelerated())return;
