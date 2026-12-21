@@ -8,6 +8,7 @@ import android.util.Log;
 /** No references to the official Morphe runtime. All Android 13 APIs are isolated. */
 public final class GlassBridge {
     private GlassBridge() {}
+    private static boolean loggedBottomRoom;
     public static void attach(View bar) {
         if (Build.VERSION.SDK_INT < 33 || bar == null) return;
         // A chained constructor can return while the outer constructor is still initializing.
@@ -41,6 +42,23 @@ public final class GlassBridge {
     public static void shortsController(Object c){if(Build.VERSION.SDK_INT>=33)PlayerClearance.registerShortsController(c);}
     public static int shortsBottomRoom(int room){return Build.VERSION.SDK_INT>=33?PlayerClearance.shortsBottomRoom(room):room;}
     static void setShortsActive(boolean active){}
-    public static int bottomHeight(Object owner,Enum<?> type,int height){return height;}
+    public static int bottomHeight(Object owner,Enum<?> type,int height){
+        // Native bottom-UI height publisher. Only the pivot bar's room
+        // grows, to the capsule's full footprint, so the stock
+        // miniplayer (and anything else reserving bottom room) sits
+        // above the floating capsule instead of under it. The
+        // miniplayer's own height type is never inflated.
+        if(Build.VERSION.SDK_INT<33||type==null||!KrakenSettings.enabled())return height;
+        String name=type.name();
+        if(name.contains("PIVOT")||name.contains("NAVIGATION")){
+            int room=Math.max(height,GlassController.bottomRoom());
+            if(room!=height&&!loggedBottomRoom){
+                loggedBottomRoom=true;
+                Log.i("KrakenGlass","Bottom room "+name+" "+height+" -> "+room);
+            }
+            return room;
+        }
+        return height;
+    }
     static void refreshBottomRoom(){}
 }

@@ -57,6 +57,13 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     // ~0.8 s (until the 900 ms delayed invalidate finally ran an update).
     private boolean captureBackdropNow;
     private boolean shortsStateInit,lastShortsState;
+    private boolean splashHeld,capsuleShownOnce;
+    // Total room the capsule needs below content, from the root bottom
+    // to the capsule top plus margin. Published through the native
+    // bottom-UI height hook so every miniplayer type (stock and
+    // Morphe's) sits above the capsule instead of under it.
+    private static volatile int bottomRoomPx;
+    static int bottomRoom(){return bottomRoomPx;}
     private int shieldDownTab=-1;
     private static final float BAR_PADDING_DP=6f;
     private View root;
@@ -191,7 +198,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         return dx*dx+dy*dy<=radius*radius;
     }
     private boolean hitGlass(float x,float y){
-        if(modal||suspended||!active||glass==null||!glass.prepared||!KrakenSettings.enabled()||!bar.isShown())return false;
+        if(modal||suspended||splashHeld||!active||glass==null||!glass.prepared||!KrakenSettings.enabled()||!bar.isShown())return false;
         y-=glass.entryOffset;
         if(insideRounded(bounds,x,y))return true;
         // The animated selector can extend past the resting capsule. It is glass too.
@@ -499,7 +506,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     }
     private void restore(){
         saveMotion();
-        navigationId++;clearance.restore();
+        navigationId++;clearance.restore();bottomRoomPx=0;splashHeld=false;
         if(shorts){shorts=false;GlassBridge.setShortsActive(false);}
         removeShield();
         if(glass!=null){
@@ -547,6 +554,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         // Add vertical breathing room beyond the icons/labels and let the lens overhang safely.
         bounds.set(tabUnion.left,tabUnion.top-opticalPadding,
                    tabUnion.right,tabUnion.bottom+opticalPadding);
+        if(bounds.width()>bounds.height()*2&&bounds.height()>8)
+            bottomRoomPx=Math.max(0,(int)Math.ceil(rootXY[1]+root.getHeight()-bounds.top+8*density));
         return bounds.width()>bounds.height()*2&&bounds.height()>8;
     }
     private boolean parked;
@@ -555,6 +564,66 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     private void unpark(){
         if(parked&&Math.abs(bar.getTranslationY()-parkedY)<1f)bar.setTranslationY(originalY);
         parked=false;
+    }
+    // Cold start: the native bar becomes eligible while YouTube's splash
+    // logo is still covering the feed, so the capsule used to appear
+    // over the splash. Hold it until the splash branch is gone, then
+    // run the normal entry slide. Only checked until the capsule has
+    // shown once, so the hierarchy walk never runs during normal use.
+    private boolean splashCover(){
+        if(root==null||shorts||modal||!(root instanceof ViewGroup))return false;
+        return splashBranch(root,0,new int[]{600});
+    }
+    private boolean splashBranch(View v,int depth,int[] budget){
+        if(depth>7||budget[0]--<=0||!v.isShown()||v.getAlpha()<0.05f)return false;
+        if(v!=root&&v.getWidth()>=root.getWidth()*0.92f&&v.getHeight()>=root.getHeight()*0.92f
+                &&!containsView(v,bar,0)){
+            boolean[] flags=new boolean[2]; // splash hint, real content
+            splashLike(v,0,new int[]{80},flags);
+            if(flags[0]&&!flags[1]){
+                if(!splashHeld)Log.i("KrakenGlass","Holding navbar for splash "+v.getClass().getSimpleName());
+                return true;
+            }
+        }
+        if(v instanceof ViewGroup){
+            ViewGroup g=(ViewGroup)v;
+            for(int i=0;i<g.getChildCount();i++)
+                if(splashBranch(g.getChildAt(i),depth+1,budget))return true;
+        }
+        return false;
+    }
+    private static boolean containsView(View v,View target,int depth){
+        if(v==target)return true;
+        if(depth>10||!(v instanceof ViewGroup))return false;
+        ViewGroup g=(ViewGroup)v;
+        for(int i=0;i<g.getChildCount();i++)if(containsView(g.getChildAt(i),target,depth+1))return true;
+        return false;
+    }
+    private void splashLike(View v,int depth,int[] budget,boolean[] flags){
+        if(depth>6||budget[0]--<=0||!v.isShown())return;
+        String type=v.getClass().getSimpleName();
+        String name=type.toLowerCase(java.util.Locale.ROOT);
+        try{if(v.getId()>0)name+=" "+v.getResources().getResourceEntryName(v.getId()).toLowerCase(java.util.Locale.ROOT);}
+        catch(android.content.res.Resources.NotFoundException ignored){}
+        if(name.contains("splash")||name.contains("startup")||name.contains("launch_logo"))flags[0]=true;
+        if(v instanceof android.view.SurfaceView||v instanceof android.view.TextureView
+                ||type.contains("RecyclerView")||v instanceof android.widget.AbsListView
+                ||v instanceof android.widget.ScrollView||type.contains("WebView"))flags[1]=true;
+        if(v instanceof android.widget.TextView){
+            String text=String.valueOf(((android.widget.TextView)v).getText()).trim();
+            if(text.length()>3&&!text.equalsIgnoreCase("youtube"))flags[1]=true;
+        }
+        if(v instanceof android.widget.ImageView&&root!=null){
+            int[] pos=new int[2];v.getLocationInWindow(pos);
+            float centerY=pos[1]+v.getHeight()/2f-rootXY[1];
+            if(v.getWidth()>root.getWidth()*0.12f&&v.getWidth()<root.getWidth()*0.45f
+                    &&v.getHeight()>root.getHeight()*0.03f&&v.getHeight()<root.getHeight()*0.30f
+                    &&centerY>root.getHeight()*0.30f&&centerY<root.getHeight()*0.70f)flags[0]=true;
+        }
+        if(v instanceof ViewGroup){
+            ViewGroup g=(ViewGroup)v;
+            for(int i=0;i<g.getChildCount();i++)splashLike(g.getChildAt(i),depth+1,budget,flags);
+        }
     }
     @Override public boolean onPreDraw(){
         if(failed)return true;
@@ -670,7 +739,15 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             // if native label colours have not flipped yet.
             if(!shorts)navigationDark=PanelGlass.navigationDark(root,bar);
             if(!position()){suspend();retryVisibility();return true;}
-            boolean entering=suspended; suspended=false;suspendedAt=0;
+            if(!capsuleShownOnce&&splashCover()){
+                splashHeld=true;suppressNative();
+                if(shield!=null)shield.setVisibility(View.INVISIBLE);
+                if(glass!=null)glass.invalidateSelf();
+                return true;
+            }
+            boolean entering=suspended||splashHeld;
+            if(splashHeld){splashHeld=false;captureBackdropNow=true;}
+            suspended=false;suspendedAt=0;
             suppressNative();
             if(shorts&&baseAlpha>=0.05f){
                 if(savedRoot.get()!=root||recoverContainer.get()==null||!recoverContainer.get().isAttachedToWindow()){
@@ -707,10 +784,13 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(!root.hasWindowFocus()&&glass.prepared)return true;
             if(!recoverShorts||SystemClock.uptimeMillis()>recoveryUntil){recoveryUntil=0;recoverShorts=false;}
             glass.update();
-            if(glass.prepared)retries=0;
-            // Clearance is independent of the moving pill; during ordinary tab
-            // changes keep the existing mini-player position until the next frame check.
-            if(!pressed&&!dragging&&!glass.animating&&!navigationQuiet&&(!switching||shorts||checkTime>=nextClearance)){
+            if(glass.prepared){retries=0;capsuleShownOnce=true;}
+            // Clearance runs on its 80 ms throttle even while the capsule
+            // is entering or the pill is sliding, so a minimized player
+            // is already above the capsule when it lands instead of
+            // jumping up after the entry animation. Only a finger on
+            // the pill defers it.
+            if(!pressed&&!dragging&&checkTime>=nextClearance){
                 clearance.apply(root,bar,bounds,density,glass.pill.isEmpty()?bounds.top:glass.oy+glass.pill.top);
                 nextClearance=checkTime+80;
             }
@@ -1039,7 +1119,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(moving||entering||settled||capture||redrawIcons||configChanged)invalidateSelf();
         }
         @Override public void draw(Canvas canvas){
-            if(c.modal||c.suspended||!prepared||!canvas.isHardwareAccelerated())return;
+            if(c.modal||c.suspended||c.splashHeld||!prepared||!canvas.isHardwareAccelerated())return;
             int saved=canvas.save();
             try{
                 if(c.shorts&&c.root!=null){

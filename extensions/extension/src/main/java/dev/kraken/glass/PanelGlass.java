@@ -300,7 +300,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private RenderEffect sheetEffect;
     private long lastSurfaceCheck;
     private long lastValidation,lastThemeCheck,lastGeometryChange;
-    private float lastContentTop=-1,lastContentBottom=-1,initialContentTop=-1;
+    private float lastContentTop=-1,lastContentBottom=-1;
     private boolean seenContent;
     private final float[] contentBounds=new float[2];
     private final Matrix matrix=new Matrix();
@@ -1207,11 +1207,10 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         }
         // Content entirely outside the shell (speed sheet still below the
         // screen during entry) is empty bounds at the nearest edge, never
-        // a fake full-height 0..height. The fake 0 poisoned
-        // initialContentTop, so when the real content top (~836) entered,
-        // exit detection read it as "translated far below start" and
-        // restored the panel: glass on the first video (installed late,
-        // content already in) and gone on the second (installed early).
+        // a fake full-height 0..height: the fake bounds made entry look
+        // like exit and restored the panel, so glass worked when the
+        // sheet installed late (content already in) and vanished when it
+        // installed early (content still below the screen).
         out[0]=Math.max(0,Math.min(v.getHeight(),out[0]));
         out[1]=Math.max(out[0],Math.min(v.getHeight(),out[1]));
     }
@@ -1316,16 +1315,19 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             v.getLocationOnScreen(xy);
             int kind=submenus.containsKey(v)?submenus.get(v):qualityViews.containsKey(v)?1:0;
             contentBounds(v,0,contentBounds);
-            // Sheet is exiting: content has translated well below where it
-            // started. Drop the glass instead of leaving a faint empty box.
-            // (Absolute top is not a signal: speed content sits low in its
-            // shell from the start.) Empty bounds only mean exit once real
-            // content has been seen; before that the sheet is still
+            // Glass rides the sheet for the whole dismissal. Restoring
+            // once content had translated 35% of the shell height dropped
+            // the glass at the start of the swipe-down, leaving the
+            // native black sheet visible for the rest of the exit (and
+            // re-opening settings brought glass back, so it read as
+            // falling back to non-glass). The mask tracks contentTop
+            // every vsync, so no empty box is left behind; restore only
+            // when no real content remains in the shell. Empty bounds
+            // before content was ever seen mean the sheet is still
             // entering from below and must not be restored.
             boolean validContent=contentBounds[1]-contentBounds[0]>=24*density;
             if(validContent)seenContent=true;
-            if(seenContent&&(!validContent
-                    ||initialContentTop>=0&&contentBounds[0]>initialContentTop+v.getHeight()*.35f)){restore(v);return;}
+            if(seenContent&&!validContent){restore(v);return;}
             if(xy[0]!=lastX||xy[1]!=lastY||v.getWidth()!=lastW||v.getHeight()!=lastH
                     ||Math.abs(contentBounds[0]-lastContentTop)>0.5f
                     ||Math.abs(contentBounds[1]-lastContentBottom)>0.5f){
@@ -1407,10 +1409,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             contentBounds(v,0,contentBounds);
             float contentTop=contentBounds[0],contentBottom=contentBounds[1];
             boolean validContent=contentBottom-contentTop>=24*density;
-            if(validContent){
-                seenContent=true;
-                if(initialContentTop<0||contentTop<initialContentTop)initialContentTop=contentTop;
-            }
+            if(validContent)seenContent=true;
             boolean boundsChanged=Math.abs(contentTop-lastContentTop)>0.5f
                 ||Math.abs(contentBottom-lastContentBottom)>0.5f;
             if(boundsChanged)lastGeometryChange=now;
