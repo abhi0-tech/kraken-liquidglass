@@ -43,13 +43,14 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private static final WeakHashMap<View,Boolean> qualityViews=new WeakHashMap<>();
     private static final WeakHashMap<View,Integer> submenus=new WeakHashMap<>();
     private static final WeakHashMap<View,Long> lastPlayerMenu=new WeakHashMap<>();
+    private static final WeakHashMap<View,Long> lastSheetAt=new WeakHashMap<>();
     private static final java.util.regex.Pattern RESOLUTION=java.util.regex.Pattern.compile("(?i)(?<![0-9])[0-9]{3,4}p(?:[0-9]{2})?(?![0-9])");
     private static final java.util.regex.Pattern SPEED=java.util.regex.Pattern.compile("(?i)(?<![0-9.])(?:0[.][0-9]+|[1-8](?:[.][0-9]+)?)[ ]*[x×](?![0-9a-z])");
     private static boolean special(View v){return qualityViews.containsKey(v)||submenus.containsKey(v);}
     private static final class Labels{
         final java.util.HashSet<String> speeds=new java.util.HashSet<>(),qualities=new java.util.HashSet<>();
         boolean qualityTitle,normal,slider,list,autoShorts,description,clearScreen;
-        int remaining=120;
+        int remaining=360;
         void read(CharSequence value){
             if(value==null)return;
             String text=value.toString();
@@ -236,6 +237,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     }
     private static final WeakHashMap<View,Boolean> watchedWindows=new WeakHashMap<>();
     static void qualityView(View v){
+        Log.i("KrakenGlass","qualityView hook "+(v==null?"null":viewTag(v)));
         if(!enabled()||qualityViews.containsKey(v))return;
         Activity a=owner(v.getContext());if(a==null)return;
         qualityViews.put(v,true);
@@ -879,6 +881,21 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             &&(heading(v,"Quality")||heading(v,"Playback speed")||visibleId(v,"player_settings_menu")!=null))playerMenu=true;
         if(playerMenu)lastPlayerMenu.put(host,SystemClock.uptimeMillis());
         PanelGlass previous=byHost.get(host);
+        // Device logs show the quality/speed submenus install as kind=0:
+        // their labels are not in the view hierarchy (Litho-drawn), so
+        // classification never fires and they get the generic panel path.
+        // A second bounded sheet replacing the player settings sheet within
+        // a few seconds is a player submenu; treat it as one (whole-sheet
+        // compositor + plate clearing) even without label evidence.
+        if(kind==0&&previous!=null&&previous.target.get()!=null&&previous.target.get()!=v){
+            Long at=lastSheetAt.get(host);
+            long nowMs=SystemClock.uptimeMillis();
+            if(at!=null&&nowMs-at<4000&&v.getWidth()>host.getWidth()*.8f
+                    &&v.getHeight()>host.getHeight()*.3f&&v.getHeight()<host.getHeight()*.78f){
+                kind=3;submenus.put(v,3);
+                Log.i("KrakenGlass","Player submenu fallback kind=3 "+viewTag(v));
+            }
+        }
         if(previous!=null){
             View old=previous.target.get();
             if(old==v){
@@ -909,7 +926,8 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             PanelGlass panel=new PanelGlass(v,host,frame);panel.playerSettings=playerMenu;panel.reelHostCached=reelHost(host)&&visibleId(v,"unified_share_panel")==null&&(descriptionOnly(v)||heading(v,"Clear screen")||playerMenu);
             installed.put(v,panel);byHost.put(host,panel);panel.bind(v);
             if(installed.get(v)!=panel)return false;
-            Log.i("KrakenGlass","Native menu kind="+kind+" whole="+panel.wholeSheet+" "+viewTag(v));
+            lastSheetAt.put(host,SystemClock.uptimeMillis());
+            Log.i("KrakenGlass","Native menu kind="+kind+" whole="+panel.wholeSheet+" player="+playerMenu+" "+viewTag(v));
             if(panel.wholeSheet)logSheet(v);
             return true;
         }catch(RuntimeException|LinkageError e){Log.w("KrakenGlass","Panel shader unavailable",e);return false;}
