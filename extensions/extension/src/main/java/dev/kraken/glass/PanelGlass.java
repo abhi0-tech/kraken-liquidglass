@@ -44,6 +44,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private static final WeakHashMap<View,Integer> submenus=new WeakHashMap<>();
     private static final WeakHashMap<View,Long> lastPlayerMenu=new WeakHashMap<>();
     private static final WeakHashMap<View,Long> lastSheetAt=new WeakHashMap<>();
+    private static final WeakHashMap<View,Integer> lastSheetHeight=new WeakHashMap<>();
     private static final java.util.regex.Pattern RESOLUTION=java.util.regex.Pattern.compile("(?i)(?<![0-9])[0-9]{3,4}p(?:[0-9]{2})?(?![0-9])");
     private static final java.util.regex.Pattern SPEED=java.util.regex.Pattern.compile("(?i)(?<![0-9.])(?:0[.][0-9]+|[1-8](?:[.][0-9]+)?)[ ]*[x×](?![0-9a-z])");
     private static boolean special(View v){return qualityViews.containsKey(v)||submenus.containsKey(v);}
@@ -884,16 +885,19 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         // Device logs show the quality/speed submenus install as kind=0:
         // their labels are not in the view hierarchy (Litho-drawn), so
         // classification never fires and they get the generic panel path.
-        // A second bounded sheet replacing the player settings sheet within
+        // A shorter bounded sheet replacing the player settings sheet within
         // a few seconds is a player submenu; treat it as one (whole-sheet
-        // compositor + plate clearing) even without label evidence.
-        if(kind==0&&previous!=null&&previous.target.get()!=null&&previous.target.get()!=v){
-            Long at=lastSheetAt.get(host);
+        // compositor + plate clearing) even without label evidence. The
+        // previous panel may already be restored by transition time, so
+        // this keys off the last installed sheet's time/height, not it.
+        if(kind==0){
+            Long at=lastSheetAt.get(host);Integer lastH=lastSheetHeight.get(host);
             long nowMs=SystemClock.uptimeMillis();
-            if(at!=null&&nowMs-at<4000&&v.getWidth()>host.getWidth()*.8f
+            if(at!=null&&lastH!=null&&nowMs-at<5000&&v.getHeight()<lastH-40
+                    &&v.getWidth()>host.getWidth()*.8f
                     &&v.getHeight()>host.getHeight()*.3f&&v.getHeight()<host.getHeight()*.78f){
                 kind=3;submenus.put(v,3);
-                Log.i("KrakenGlass","Player submenu fallback kind=3 "+viewTag(v));
+                Log.i("KrakenGlass","Player submenu fallback kind=3 "+viewTag(v)+" lastH="+lastH);
             }
         }
         if(previous!=null){
@@ -926,7 +930,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             PanelGlass panel=new PanelGlass(v,host,frame);panel.playerSettings=playerMenu;panel.reelHostCached=reelHost(host)&&visibleId(v,"unified_share_panel")==null&&(descriptionOnly(v)||heading(v,"Clear screen")||playerMenu);
             installed.put(v,panel);byHost.put(host,panel);panel.bind(v);
             if(installed.get(v)!=panel)return false;
-            lastSheetAt.put(host,SystemClock.uptimeMillis());
+            lastSheetAt.put(host,SystemClock.uptimeMillis());lastSheetHeight.put(host,v.getHeight());
             Log.i("KrakenGlass","Native menu kind="+kind+" whole="+panel.wholeSheet+" player="+playerMenu+" "+viewTag(v));
             if(panel.wholeSheet)logSheet(v);
             return true;
