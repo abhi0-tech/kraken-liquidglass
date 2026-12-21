@@ -910,7 +910,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             lastCapture=0;c.bar.postInvalidateOnAnimation();
         }
         private RenderEffect glowEffect;private float lastHalo=-1,lastGlowStrength=-1;
-        private final Ease left=new Ease(),right=new Ease(),lift=new Ease();
+        private final Spring left=new Spring(),right=new Spring(),lift=new Spring();
+        private float centerTarget=Float.NaN;
         private float lastCenter=Float.NaN;
         private final RectF capsule=new RectF(),pill=new RectF(),tab=new RectF();
         private boolean prepared,lastSaving,foregroundDirty=true,wasMoving;
@@ -933,7 +934,6 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         private int ox,oy,w,h;
         private long lastFrame,lastCapture,seenPulse,pulseElapsed;
         private MotionState continueFrom;
-        private final Slide slide=new Slide();
         private WeakReference<View> lastTab=new WeakReference<>(null);
         GlassOverlay(GlassController c){this.c=c;}
         void release(){prepared=false;animating=false;framePosted=false;android.view.Choreographer.getInstance().removeFrameCallback(frameTick);scene.discardDisplayList();base.discardDisplayList();pillNode.discardDisplayList();glyphs.discardDisplayList();}
@@ -967,9 +967,15 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             float release=Math.max(0f,Math.min(1f,(elapsed-170f)/240f));
             float envelope=c.selectionPulse>0&&elapsed>=0&&elapsed<410?1f-release*release*(3f-2f*release):0f;
             float liftTarget=save?0f:(c.dragging||c.pressed?1f:envelope);
-            lift.step(liftTarget,liftTarget>lift.value?24f:19f,dt);
-            float l=Math.max(0,Math.min(1,lift.value));
-            boolean moving=c.pressed||c.dragging||lift.moving(liftTarget)||(!save&&c.selectionPulse>0&&elapsed>=0&&elapsed<410);
+            // Flexible feedback: the lift is a spring, not an ease. It
+            // overshoots a little on press and bounces past rest on
+            // release, like ColorOS / iOS liquid glass. Spring constants
+            // adapted from Glisse's segment lens (REST/DRAG), loosened
+            // for the bouncier reference feel.
+            if(liftTarget>0.5f)lift.step(liftTarget,900f,36f,dt);
+            else lift.step(liftTarget,450f,26f,dt);
+            float l=Math.max(0,Math.min(1.18f,lift.value));
+            boolean moving=c.pressed||c.dragging||lift.moving()||(!save&&c.selectionPulse>0&&elapsed>=0&&elapsed<410);
             View selected=c.selectedTab();
             if(!Float.isNaN(c.dragWindowX)){
                 ViewGroup group=c.tabs();
@@ -990,8 +996,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 boolean continuing=continueFrom!=null;
                 if(continuing){
                     MotionState m=continueFrom;continueFrom=null;
-                    slide.reset(c.bounds.left+m.center*c.bounds.width());
-                    left.snap(slide.current);right.snap(m.half*c.bounds.width());
+                    left.snap(c.bounds.left+m.center*c.bounds.width());
+                    right.snap(m.half*c.bounds.width());
                 }
                 float center=Float.isNaN(c.dragWindowX)?tab.centerX():c.dragWindowX;
                 float innerPadding=2*c.density*c.scale;
@@ -1001,18 +1007,22 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 center=Math.max(minX,Math.min(maxX,center));
                 float halfRest=pillWidth/2;
                 if(changed&&!continuing){left.snap(center);right.snap(halfRest);}
-                // First-order easing follows the finger and settles without crossing
-                // the target. Width is driven only by the optical lift, not velocity.
-                if(c.dragging){
-                    left.snap(center);
-                    slide.reset(left.value);
-                }else{
-                    if(!continuing&&(!prepared||changed||moved&&Math.abs(width-slide.width)>c.density*24))slide.reset(center);
-                    slide.width=width;
-                    left.snap(slide.at(center,now));
-                }
-                float targetHalf=halfRest*(1+0.48f*l);
-                right.step(targetHalf,25f,dt);
+                if(!continuing&&(!prepared||Float.isNaN(left.value)))left.snap(center);
+                // Analytic spring (Glisse-style): exact at any refresh
+                // rate, so no jitter from frame timing. Dragging is
+                // stiff with a slight elastic lag behind the finger;
+                // a tap slide is underdamped and overshoots a little
+                // before settling, carrying its velocity through
+                // rapid retargets.
+                centerTarget=center;
+                if(save)left.snap(center);
+                else if(c.dragging)left.step(center,1800f,72f,dt);
+                else left.step(center,1100f,42f,dt);
+                // Velocity stretch: fast movement elongates the lens
+                // along travel and squashes it across, then it relaxes.
+                float stretch=Math.min(0.16f,Math.abs(left.velocity)/Math.max(1f,c.bounds.width()*2.2f))*Math.min(1f,l+0.35f);
+                float targetHalf=halfRest*(1+0.48f*l)*(1+stretch);
+                if(save)right.snap(targetHalf);else right.step(targetHalf,800f,38f,dt);
                 float middle=left.value,half=Math.max(1f,right.value);
                 float activeMin=Math.max(c.bounds.left+innerPadding-0.48f*c.bounds.height()*l,c.rootXY[0]+2*c.density);
                 float activeMax=Math.min(c.bounds.right-innerPadding+0.48f*c.bounds.height()*l,c.rootXY[0]+c.root.getWidth()-2*c.density);
@@ -1028,12 +1038,12 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 middle=visualMin+(visualMax-visualMin)*progress;
                 float cy=capsule.centerY();
                 float room=Math.max(pillHeight*.5f,c.rootXY[1]+c.root.getHeight()-oy-cy);
-                float renderedHeight=Math.min(2f*room,pillHeight*(1+0.62f*l));
+                float renderedHeight=Math.min(2f*room,pillHeight*(1+0.62f*l)*(1-stretch*0.55f));
                 pill.set(middle-half-ox,cy-renderedHeight/2,middle+half-ox,cy+renderedHeight/2);
-                moving|=left.moving(center)||right.moving(targetHalf);
+                moving|=left.moving()||right.moving();
             }else pill.setEmpty();
             boolean settled=wasMoving&&!moving;wasMoving=moving;
-            boolean crossing=selected!=null&&left.moving(slide.end)&&!c.dragging;
+            boolean crossing=selected!=null&&left.moving()&&!c.dragging;
             // Reuse the already recorded glass scene during the native page handoff.
             // The new page is sampled as soon as the selector settles, or after a
             // short bounded interval if the user keeps sliding.
@@ -1174,37 +1184,42 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         @Override public void setColorFilter(ColorFilter f){}
         @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
     }
-    /** Monotonic exponential easing. No inertial overshoot or rebound. */
-    // A tap starts at the last displayed center, including rapid retargets.
-    private static final class Slide {
-        float start,end,current=Float.NaN;
-        int width;
-        long previous,elapsed;
-        static final long DURATION=175;
-        void reset(float x){start=end=current=x;previous=elapsed=0;}
-        float at(float target,long now){
-            if(Float.isNaN(current))reset(target);
-            if(Math.abs(target-end)>.5f){
-                start=current;elapsed=0;previous=now-8;
-            }
-            end=target;
-            // A delayed traversal must not skip the remainder of the slide.
-            long step=Math.max(0L,now-previous);
-            elapsed+=Math.min(40L,step);
-            previous=now;
-            float t=Math.min(1f,elapsed/(float)DURATION);
-            current=t>=1f?end:start+(end-start)*t*(2f-t);
-            return current;
+    /**
+     * Analytic damped spring, after Glisse's internal/spring.ts (MIT):
+     * exact integration at any frame rate, so motion is identical at
+     * 60/90/120 Hz with no integration jitter. Underdamped constants
+     * give the flexible-feedback overshoot and release bounce.
+     */
+    private static final class Spring {
+        float value=Float.NaN,velocity,target=Float.NaN;
+        void snap(float v){value=target=v;velocity=0;}
+        boolean moving(){
+            return !Float.isNaN(value)&&!Float.isNaN(target)
+                &&(Math.abs(value-target)>0.05f||Math.abs(velocity)>0.5f);
         }
-    }
-    private static final class Ease {
-        float value=Float.NaN;
-        void snap(float target){value=target;}
-        boolean moving(float target){return Math.abs(value-target)>0.025f;}
-        void step(float target,float rate,float dt){
-            if(Float.isNaN(value)){snap(target);return;}
-            value+=(target-value)*(1f-(float)Math.exp(-rate*dt));
-            if(!moving(target))snap(target);
+        void step(float nextTarget,float stiffness,float damping,float dt){
+            if(Float.isNaN(value)){snap(nextTarget);return;}
+            target=nextTarget;
+            if(dt<=0)return;
+            dt=Math.min(dt,0.05f);
+            double x=value-target,v=velocity,half=damping/2.0;
+            double disc=half*half-stiffness;
+            if(Math.abs(disc)<1e-4){
+                double decay=Math.exp(-half*dt),b=v+half*x;
+                value=(float)(target+decay*(x+b*dt));
+                velocity=(float)(decay*(v-half*b*dt));
+            }else if(disc>0){
+                double root=Math.sqrt(disc),r1=-half+root,r2=-half-root;
+                double a=(v-r2*x)/(r1-r2),b=x-a;
+                value=(float)(target+a*Math.exp(r1*dt)+b*Math.exp(r2*dt));
+                velocity=(float)(a*r1*Math.exp(r1*dt)+b*r2*Math.exp(r2*dt));
+            }else{
+                double omega=Math.sqrt(-disc),decay=Math.exp(-half*dt);
+                double cos=Math.cos(omega*dt),sin=Math.sin(omega*dt);
+                value=(float)(target+decay*(x*cos+((v+half*x)/omega)*sin));
+                velocity=(float)(decay*(v*cos-((half*v+stiffness*x)/omega)*sin));
+            }
+            if(!moving())snap(target);
         }
     }
 }
