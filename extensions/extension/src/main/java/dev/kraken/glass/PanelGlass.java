@@ -882,6 +882,20 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             &&(heading(v,"Quality")||heading(v,"Playback speed")||visibleId(v,"player_settings_menu")!=null))playerMenu=true;
         if(playerMenu)lastPlayerMenu.put(host,SystemClock.uptimeMillis());
         PanelGlass previous=byHost.get(host);
+        // Logs show a generic kind=0 install alternating with the kind=3
+        // submenu panel every second or so while quality is open, breaking
+        // the glass each swap. Once a whole-sheet submenu panel is up, a
+        // generic install must not replace it during the same session;
+        // the shell panel keeps tracking content bounds if the sheet
+        // swaps back to the main settings content.
+        if(kind==0&&previous!=null&&previous.wholeSheet){
+            View old=previous.target.get();Long at=lastSheetAt.get(host);
+            if(old!=null&&actuallyVisible(old)&&at!=null
+                    &&SystemClock.uptimeMillis()-at<10000){
+                Log.i("KrakenGlass","Keeping submenu panel, ignoring generic "+viewTag(v));
+                return true;
+            }
+        }
         // Device logs show the quality/speed submenus install as kind=0:
         // their labels are not in the view hierarchy (Litho-drawn), so
         // classification never fires and they get the generic panel path.
