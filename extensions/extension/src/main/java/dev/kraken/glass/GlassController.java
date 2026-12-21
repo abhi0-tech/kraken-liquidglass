@@ -48,7 +48,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     private final PlayerClearance clearance=new PlayerClearance();
     private final int[] rootScreenXY=new int[2];
     private boolean shieldOwned,shieldMoved,shieldMultiTouch;
-    private float shieldDownX,shieldDownY;
+    private float shieldDownX,shieldDownY,dragAnchor;
+    private long quietUntil;
     private int shieldDownTab=-1;
     private static final float BAR_PADDING_DP=6f;
     private View root;
@@ -200,17 +201,34 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         if(!target.isEnabled()||!target.isShown())return;
         if(modal||!active||!bar.isAttachedToWindow())return;
         if(tap)tickTab();
+        View from=selectedTab();View last=null;
+        for(int i=group.getChildCount()-1;i>=0;i--)if(group.getChildAt(i).isShown()){last=group.getChildAt(i);break;}
         rect(target,tmp);dragWindowX=tmp.centerX();selectionPulse=SystemClock.uptimeMillis();
-        dispatchAt=selectionPulse;
+        final float destination=dragWindowX;
+        boolean profileHandoff=from!=target&&(from==last||target==last);
+        quietUntil=selectionPulse+260;
+        dispatchAt=0;
         PanelGlass.prioritizeNavigation(root);
         long token=++navigationId;
         pendingTab=new WeakReference<>(target);
-        // Dispatch immediately if a press frame was presented. A very short tap
-        // yields one display traversal first, so a synchronous native listener
-        // cannot prevent the glass from reacting. Never wait for the slide to finish.
+        // On the Profile handoff, let the short selector movement reach the
+        // target before the expensive native listener runs on this UI thread.
+        // Fast drags already at the destination and other tabs dispatch normally.
         bar.postInvalidateOnAnimation();
-        Runnable click=()->dispatchTab(target,group,token);
-        if(glass!=null&&glass.lastFrame>downFrame)bar.post(click);
+        final Runnable click=()->dispatchTab(target,group,token);
+        if(profileHandoff&&glass!=null&&Math.abs(glass.left.value-destination)>2*density){
+            final long deadline=SystemClock.uptimeMillis()+190;
+            Runnable gate=new Runnable(){
+                public void run(){
+                    if(navigationId!=token||!active||modal||!bar.isAttachedToWindow())return;
+                    if(glass==null||Math.abs(glass.left.value-destination)<=2*density||SystemClock.uptimeMillis()>=deadline){
+                        bar.post(click);return;
+                    }
+                    bar.postOnAnimation(this);
+                }
+            };
+            bar.postOnAnimation(gate);
+        }else if(glass!=null&&glass.lastFrame>downFrame)bar.post(click);
         else bar.postOnAnimation(()->bar.post(click));
         bar.postDelayed(()->{
             if(!pressed&&navigationId==token){dragWindowX=Float.NaN;bar.postInvalidateOnAnimation();}
@@ -221,6 +239,10 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         if(!target.isShown()||!target.isEnabled()||target.getParent()!=group)return;
         boolean clicked;
         long started=SystemClock.uptimeMillis();
+        dispatchAt=started;quietUntil=started+260;
+        PanelGlass.prioritizeNavigation(root);
+        // Refresh once native layout finishes even if the selector settled meanwhile.
+        bar.postDelayed(()->{if(navigationId==token&&bar.isAttachedToWindow())bar.postInvalidateOnAnimation();},280);
         try{clicked=target.callOnClick();}catch(RuntimeException e){Log.w("KrakenGlass","Tab listener failed",e);return;}
         if(!clicked)clicked=clickDescendant(target);
         if(!clicked){
@@ -252,11 +274,11 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             shieldOwned=hitGlass(x,y);
             if(!shieldOwned)return false; // The feed owns gestures that start outside the glass.
             PanelGlass.prioritizeNavigation(root);
-            navigationId++;pressed=true;dragging=false;dragWindowX=Float.NaN;downFrame=glass==null?0:glass.lastFrame;
+            navigationId++;quietUntil=SystemClock.uptimeMillis()+160;pressed=true;dragging=false;dragWindowX=Float.NaN;downFrame=glass==null?0:glass.lastFrame;
             shieldMoved=false;shieldMultiTouch=false;shieldDownX=x;shieldDownY=y;
             shieldDownTab=nearestTab(x);lastDragTab=shieldDownTab;ticked.clear();
             // A press starts the lens over the touched tab immediately; only UP navigates.
-            if(shieldDownTab>=0){View t=tabs().getChildAt(shieldDownTab);rect(t,tmp);dragWindowX=tmp.centerX();}
+            if(shieldDownTab>=0){View t=tabs().getChildAt(shieldDownTab);rect(t,tmp);dragAnchor=tmp.centerX();dragWindowX=dragAnchor;}
             bar.postInvalidateOnAnimation();return true;
         }
         if(!shieldOwned)return false;
@@ -268,15 +290,17 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                     float dx=Math.abs(x-shieldDownX),dy=Math.abs(y-shieldDownY);
                     int slop=android.view.ViewConfiguration.get(bar.getContext()).getScaledTouchSlop();
                     if(dx>slop||dy>slop)shieldMoved=true;
-                    if(!dragging&&KrakenSettings.slide()&&dx>slop&&dx>dy)dragging=true;
+                    if(!dragging&&KrakenSettings.slide()&&dx>Math.max(1f,density*1.5f)&&dx>dy){
+                        dragging=true;shieldMoved=true;
+                    }
                     if(dragging){
-                        dragWindowX=x;int index=nearestTab(x);
+                        dragWindowX=dragAnchor+x-shieldDownX;int index=nearestTab(dragWindowX);
                         if(index>=0&&lastDragTab>=0&&index!=lastDragTab){
                             ViewGroup group=tabs();
                             if(group!=null&&lastDragTab<group.getChildCount()){
                                 rect(group.getChildAt(lastDragTab),tmp);float prev=tmp.centerX();
                                 rect(group.getChildAt(index),tmp);
-                                if(Math.abs(x-prev)-Math.abs(x-tmp.centerX())<8*density)index=lastDragTab;
+                                if(Math.abs(dragWindowX-prev)-Math.abs(dragWindowX-tmp.centerX())<1.5f*density)index=lastDragTab;
                             }
                         }
                         if(index>=0&&index!=lastDragTab){lastDragTab=index;ticked=new WeakReference<>(tabs().getChildAt(index));tickTab();}
@@ -354,8 +378,14 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     private void rect(View v,RectF out){
         nativeRect(v,out);
         if(visibleCount<2||bounds.isEmpty())return;
-        float cell=tabUnion.width()/visibleCount;
-        int index=Math.max(0,Math.min(visibleCount-1,(int)((out.centerX()-tabUnion.left)/cell)));
+        ViewGroup group=tabs();if(group==null)return;
+        int index=0;
+        for(int i=0;i<group.getChildCount();i++){
+            View candidate=group.getChildAt(i);
+            if(candidate==v)break;
+            if(candidate.getVisibility()==View.VISIBLE&&candidate.getWidth()>0&&candidate.getHeight()>0)index++;
+        }
+        index=Math.min(visibleCount-1,index);
         float edge=2*density*scale+pillWidth()*.5f;
         float x=bounds.left+edge+(bounds.width()-2*edge)*index/(visibleCount-1);
         out.offset(x-out.centerX(),bounds.centerY()-out.centerY());
@@ -515,8 +545,9 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             long checkTime=SystemClock.uptimeMillis();
             boolean switching=switching(checkTime);
             boolean blocking=false;
-            if(!switching||previousModal||external||shorts||currentRoot!=root||refreshLayer
-                    ||checkTime>=nextSheetCheck||PlayerClearance.isShorts(currentRoot,bar)){
+            boolean navigationQuiet=checkTime<quietUntil&&active&&!shorts&&!previousModal&&!external&&focus&&currentRoot==root&&!refreshLayer;
+            if(!navigationQuiet&&(!switching||previousModal||external||shorts||currentRoot!=root||refreshLayer
+                    ||checkTime>=nextSheetCheck)){
                 blocking=PanelGlass.shortsSheetOpen(currentRoot);
                 modal=(!external&&PanelGlass.inspect(currentRoot))||blocking;
                 nextSheetCheck=checkTime+64;
@@ -621,7 +652,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(glass==null){
                 glass=new GlassOverlay(this);root.getOverlay().add(glass);
                 MotionState motion=MOTION.remove(root);
-                if(motion!=null&&!shorts&&!modal&&now-motion.time<=300){
+                if(motion!=null&&!shorts&&!modal&&now-motion.time<=650){
                     selectionPulse=motion.pulse;glass.continueFrom=motion;glass.seenPulse=motion.pulse;glass.pulseElapsed=motion.pulseElapsed;glass.lift.snap(motion.lift);
                 }
             }
@@ -635,7 +666,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(glass.prepared)retries=0;
             // Clearance is independent of the moving pill; during ordinary tab
             // changes keep the existing mini-player position until the next frame check.
-            if(!switching||shorts||checkTime>=nextClearance){
+            if(!navigationQuiet&&(!switching||shorts||checkTime>=nextClearance)){
                 clearance.apply(root,bar,bounds,density,glass.pill.isEmpty()?bounds.top:glass.oy+glass.pill.top);
                 nextClearance=checkTime+80;
             }
@@ -803,7 +834,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 // First-order easing follows the finger and settles without crossing
                 // the target. Width is driven only by the optical lift, not velocity.
                 if(c.dragging){
-                    left.step(center,85f,dt);
+                    left.snap(center);
                     slide.reset(left.value);
                 }else{
                     if(!continuing&&(!prepared||changed||moved&&Math.abs(width-slide.width)>c.density*24))slide.reset(center);
@@ -818,7 +849,13 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 half=Math.min(half,(activeMax-activeMin)/2f);
                 // At rest, center on the tab. During lift the end lenses can shift
                 // a little inward so a genuinely enlarged lens fits on the screen.
-                middle=Math.max(activeMin+half,Math.min(activeMax-half,middle));
+                // Remap the resting range continuously while the lens grows;
+                // clamping at the end would create a dead zone near Home/You.
+                float restMin=minX+halfRest,restMax=maxX-halfRest;
+                float travel=Math.max(1f,restMax-restMin);
+                float progress=Math.max(0f,Math.min(1f,(middle-restMin)/travel));
+                float visualMin=activeMin+half,visualMax=activeMax-half;
+                middle=visualMin+(visualMax-visualMin)*progress;
                 float cy=capsule.centerY();
                 float room=Math.max(pillHeight*.5f,c.rootXY[1]+c.root.getHeight()-oy-cy);
                 float renderedHeight=Math.min(2f*room,pillHeight*(1+0.62f*l));
@@ -830,9 +867,9 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             // Reuse the already recorded glass scene during the native page handoff.
             // The new page is sampled as soon as the selector settles, or after a
             // short bounded interval if the user keeps sliding.
-            boolean handingOff=c.dispatchAt>0&&SystemClock.uptimeMillis()-c.dispatchAt<180;
-            boolean capture=!prepared||moved||changed||settled
-                ||(!handingOff&&!crossing&&now-lastCapture>=(save?110:(moving||c.pressed?120:42)));
+            boolean handingOff=SystemClock.uptimeMillis()<c.quietUntil;
+            boolean capture=!prepared||moved||changed
+                ||(!handingOff&&!crossing&&(settled||now-lastCapture>=(save?110:(moving||c.pressed?120:42))));
             if(capture){
                 Canvas sc=scene.beginRecording(w,h);
                 try{
@@ -973,7 +1010,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             elapsed+=Math.min(40L,step);
             previous=now;
             float t=Math.min(1f,elapsed/(float)DURATION);
-            current=t>=1f?end:start+(end-start)*t*t*(3f-2f*t);
+            current=t>=1f?end:start+(end-start)*t*(2f-t);
             return current;
         }
     }

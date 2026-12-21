@@ -89,20 +89,60 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         return v!=host&&v instanceof ViewGroup&&actuallyVisible(v)&&validSurface(v,host)
             &&!containsPlayer(v)&&!comments(v)&&visibleId(v,"bottom_bar_container")==null;
     }
+    private static boolean isSheetId(View v){
+        int id=v.getId();if(id<=0)return false;
+        try{
+            String name=v.getResources().getResourceEntryName(id);
+            return name.equals("design_bottom_sheet")||name.equals("rounded_corners_bottom_sheet")
+                ||name.equals("bottom_sheet_modal_container_contents")||name.equals("bottom_sheet_container")
+                ||name.equals("bottom_sheet_contents")||name.equals("player_settings_menu");
+        }catch(android.content.res.Resources.NotFoundException ignored){return false;}
+    }
+    private static boolean fitsSurface(View parent,View seed,View host){
+        return submenuBounds(parent,host)&&parent.getWidth()>=seed.getWidth()*.82f
+            &&parent.getWidth()<=host.getWidth()*1.02f
+            &&parent.getHeight()>=seed.getHeight()*.85f;
+    }
+    // Work in the actual dialog's hierarchy, including header/footer siblings.
+    // The preset grid can be much shorter than the complete speed sheet.
+    private static boolean tightSurface(View parent,View host){
+        if(!(parent instanceof ViewGroup))return false;
+        ViewGroup group=(ViewGroup)parent;
+        int minY=Integer.MAX_VALUE,maxY=Integer.MIN_VALUE,sections=0;
+        for(int i=0;i<group.getChildCount();i++){
+            View child=group.getChildAt(i);
+            if(!child.isShown()||child.getWidth()<parent.getWidth()*.32f||child.getHeight()<1)continue;
+            minY=Math.min(minY,child.getTop());maxY=Math.max(maxY,child.getBottom());sections++;
+        }
+        if(sections==0)return false;
+        float tolerance=Math.max(parent.getResources().getDisplayMetrics().density*24,parent.getHeight()*.10f);
+        // Reject the full-height coordinator with a large empty area above its
+        // moving content. A panel with the slider + grid or header + list is tight.
+        return minY<=tolerance&&maxY>=parent.getHeight()-tolerance;
+    }
     private static View outerSubmenu(View v,View host,int kind){
-        // Attach to the moving Material sheet, never its stationary coordinator.
-        if(kind==2||kind==3){
-            View moving=visibleId(v,"design_bottom_sheet");
-            if(moving!=null&&submenuBounds(moving,host))v=moving;
+        if(kind!=1&&kind!=2&&kind!=3){
             submenus.put(v,kind);return v;
         }
-        View shell=v;
+        View shell=v,explicit=null;
+        View decor=v.getRootView();
+        View material=visibleId(decor,"design_bottom_sheet");
+        if(material!=null&&ancestor(material,v)&&fitsSurface(material,v,host)){
+            submenus.put(material,kind);return material;
+        }
         for(ViewParent p=v.getParent();p instanceof View;p=p.getParent()){
             View parent=(View)p;
-            if(parent==host||parent==v.getRootView()||!submenuBounds(parent,host)
-                    ||parent.getWidth()>v.getWidth()*1.18f||parent.getHeight()>v.getHeight()*1.45f)break;
-            shell=parent;
+            if(parent==host||parent==decor||!fitsSurface(parent,v,host))break;
+            if(isSheetId(parent)){
+                if(tightSurface(parent,host))explicit=parent;
+            }
+            if(tightSurface(parent,host)){
+                // Lowest full-content sheet can include independent header,
+                // slider, preset grid, list and footer subtrees.
+                shell=parent;
+            }else if(parent.getHeight()>shell.getHeight()*1.25f)break;
         }
+        if(explicit!=null&&ancestor(explicit,shell))shell=explicit;
         submenus.put(shell,kind);
         return shell;
     }
@@ -146,32 +186,37 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private static View submenuSurface(View root,View host){
         View quality=registeredQuality(root,host);
         if(quality!=null)return outerSubmenu(quality,host,1);
-        // A registered submenu stays selected while its native rows recycle.
-        for(View v:submenus.keySet())
-            if(v!=null&&v.getRootView()==root.getRootView()&&submenuBounds(v,host))return v;
         Long last=lastPlayerMenu.get(host);
-        if(root.getRootView()==host.getRootView()&&(last==null||SystemClock.uptimeMillis()-last>=4000))return null;
+        boolean external=root.getRootView()!=host.getRootView();
+        if(!external&&(last==null||SystemClock.uptimeMillis()-last>=4000))return null;
+        if(external&&(comments(root)||heading(root,"Comments")||containsPlayer(root)))return null;
+        View material=visibleId(root,"design_bottom_sheet");
+        if(material!=null&&submenuBounds(material,host)){
+            Labels l=new Labels();l.visit(material,0);
+            int kind=l.kind();
+            if(kind!=0)return outerSubmenu(material,host,kind);
+        }
+        // Prefer positive identification across the hierarchy over generic
+        // fallback or a previously chosen preset-grid child.
+        View typed=typedSubmenu(root,host,0,new int[]{240});
+        if(typed!=null)return typed;
         for(String id:POPUP_SHEETS){
             View v=visibleId(root,id);
             if(v==null)continue;
-            View match=typedSubmenu(v,host,0,new int[]{28});
+            View match=typedSubmenu(v,host,0,new int[]{100});
             if(match!=null)return match;
-            if(root.getRootView()!=host.getRootView()&&last!=null&&SystemClock.uptimeMillis()-last<4000){
-                View bounded=submenuBounds(v,host)?v:v instanceof ViewGroup?boundedChild((ViewGroup)v,host,0):null;
-                if(bounded!=null&&submenuBounds(bounded,host)&&!heading(bounded,"Comments")
-                        &&!heading(bounded,"Quality")&&!heading(bounded,"Playback speed")
-                        &&visibleId(bounded,"unified_share_panel")==null)
-                    return outerSubmenu(bounded,host,3);
+        }
+        if(external&&last!=null&&SystemClock.uptimeMillis()-last<1800
+                &&!heading(root,"Share")){
+            View speed=speedPicker(root,host,0,new int[]{160});
+            if(speed!=null)return speed;
+            for(String id:POPUP_SHEETS){
+                View v=visibleId(root,id);
+                if(v!=null&&submenuBounds(v,host)&&!heading(v,"Quality")
+                        &&!heading(v,"Playback speed")&&visibleId(v,"unified_share_panel")==null)
+                    return outerSubmenu(v,host,3);
             }
         }
-        if(root.getRootView()!=host.getRootView()||last!=null&&SystemClock.uptimeMillis()-last<4000)
-            {
-                View typed=typedSubmenu(root,host,0,new int[]{180});
-                if(typed!=null)return typed;
-                if(root.getRootView()!=host.getRootView()&&last!=null&&SystemClock.uptimeMillis()-last<1800
-                        &&!comments(root)&&!heading(root,"Comments")&&!heading(root,"Share"))
-                    return speedPicker(root,host,0,new int[]{100});
-            }
         return null;
     }
     // Common native bottom-sheet Window layout hook. It only observes the
@@ -247,7 +292,9 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private BitmapShader backdrop,videoShader;
     private final WeakHashMap<View,Drawable> backgrounds=new WeakHashMap<>();
     private GlassBackground nativeGlass;
-    private boolean running,playerSettings,reelHostCached; private int lastKind=-1;
+    private boolean running,playerSettings,reelHostCached,wholeSheet; private int lastKind=-1;
+    private RenderEffect sheetEffect;
+    private long lastSurfaceCheck;
     private long lastValidation;
     private final Matrix matrix=new Matrix();
     private final int[] xy=new int[2];
@@ -488,7 +535,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                         if(sheet==null&&reelHost(host))sheet=engagementSurface(decor,host);
                         if(sheet==null&&reelHost(host))sheet=findSheet(decor,SHEETS);
                         if(sheet==null||!safePanel(sheet,host))continue;
-                        if(installed.containsKey(sheet))return;
+                        if(installed.containsKey(sheet)&&installed.get(sheet).wholeSheet)return;
                         Backdrop b=backdrops.get(host);
                         if(b!=null&&b.external.get()!=decor)freeze(host,decor);
                         if(install(sheet,host))return;
@@ -687,6 +734,8 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         return null;
     }
     private static View findSheet(View root){
+        View registered=registeredQuality(root,root);
+        if(registered!=null)return outerSubmenu(registered,root,1);
         View menu=findSheet(root,SHEETS);
         if(menu!=null){
             // A player settings wrapper can be reused for a second screen.
@@ -809,14 +858,15 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     }
     private static boolean install(View v,View host){
         if(!enabled()||v==host||!v.isAttachedToWindow()||!v.isHardwareAccelerated()||v.getWidth()<80||v.getHeight()<48)return false;
+        // Canonicalize even an already registered child. A newer layout can
+        // expose the sheet's header after its list is attached.
+        Labels labels=new Labels();labels.visit(v,0);
+        Integer registered=submenus.get(v);
+        int kind=labels.kind();
+        if(qualityViews.containsKey(v))kind=1;
+        if(kind==0&&registered!=null)kind=registered;
+        if(kind!=0&&submenuBounds(v,host))v=outerSubmenu(v,host,kind);
         if(!safePanel(v,host))return false;
-        // Detect a quality or speed sheet even when a native show hook selects
-        // the generic bounded surface first.
-        if(!special(v)){
-            Labels labels=new Labels();labels.visit(v,0);
-            int kind=labels.kind();
-            if(kind!=0&&submenuBounds(v,host))v=outerSubmenu(v,host,kind);
-        }
         boolean playerMenu=heading(v,"Quality")&&heading(v,"Playback speed");
         int playerId=viewId(v,"player_settings_menu");
         for(View n=v;n!=null&&n!=host&&!playerMenu;){
@@ -830,7 +880,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         if(previous!=null){
             View old=previous.target.get();
             if(old==v){
-                if(special(v)&&previous.finish==null){
+                if(special(v)&&previous.finish==null&&!previous.wholeSheet){
                     Integer type=submenus.get(v);
                     previous.restore(v);
                     if(type!=null)submenus.put(v,type);
@@ -839,6 +889,8 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             }
             // Never layer glass on a parent and its child; keep the existing
             // actual native surface for the lifetime of this popup.
+            if(old!=null&&actuallyVisible(old)&&ancestor(old,v)
+                    &&previous.wholeSheet&&old.getRootView()==v.getRootView())return true;
             if(old!=null&&actuallyVisible(old)&&(ancestor(old,v)||ancestor(v,old))
                     &&!special(v))return true;
             if(old!=null)previous.restore(old);
@@ -855,9 +907,30 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             PanelGlass panel=new PanelGlass(v,host,frame);panel.playerSettings=playerMenu;panel.reelHostCached=reelHost(host)&&visibleId(v,"unified_share_panel")==null&&(descriptionOnly(v)||heading(v,"Clear screen")||playerMenu);
             installed.put(v,panel);byHost.put(host,panel);panel.bind(v);
             if(installed.get(v)!=panel)return false;
-            Log.i("KrakenGlass","Single native menu "+v.getClass().getName()+" "+v.getWidth()+"x"+v.getHeight());
+            Log.i("KrakenGlass","Native menu kind="+kind+" whole="+panel.wholeSheet+" "+viewTag(v));
+            if(panel.wholeSheet)logSheet(v);
             return true;
         }catch(RuntimeException|LinkageError e){Log.w("KrakenGlass","Panel shader unavailable",e);return false;}
+    }
+    private static String viewTag(View v){
+        String id="none";try{if(v.getId()>0)id=v.getResources().getResourceEntryName(v.getId());}
+        catch(android.content.res.Resources.NotFoundException ignored){}
+        int[] xy=new int[2];v.getLocationOnScreen(xy);
+        return v.getClass().getSimpleName()+"/"+id+" "+v.getWidth()+"x"+v.getHeight()+" at "+xy[0]+","+xy[1];
+    }
+    private static void logSheet(View v){
+        StringBuilder b=new StringBuilder("Sheet hierarchy");
+        int[] remaining={28};
+        describeSheet(v,b,0,remaining);
+        Log.i("KrakenGlass",b.toString());
+    }
+    private static void describeSheet(View v,StringBuilder b,int depth,int[] remaining){
+        if(depth>5||remaining[0]--<=0||!v.isShown())return;
+        b.append("\n");for(int i=0;i<depth;i++)b.append(' ');b.append(viewTag(v));
+        if(v instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)v;
+            for(int i=0;i<group.getChildCount()&&remaining[0]>0;i++)describeSheet(group.getChildAt(i),b,depth+1,remaining);
+        }
     }
     private static final WeakHashMap<View,Boolean> hostThemes=new WeakHashMap<>();
     static boolean navigationDark(View root,View bar){
@@ -1042,45 +1115,6 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             for(int i=0;i<group.getChildCount();i++)clearPlates(group.getChildAt(i),width,depth+1);
         }
     }
-    // Draw the native foreground through a dedicated RenderNode. The native
-    // sheet retains its layout, scrolling, selection, accessibility and input.
-    // Recording happens before drawing the foreground to avoid sampling itself.
-    private final WeakHashMap<android.widget.AbsListView,Integer> listColors=new WeakHashMap<>();
-    private void clearQualityRows(View v,int width,int depth){
-        if(depth>14||!v.isShown()||v.getWidth()<width*.65f)return;
-        if(v instanceof android.widget.AbsListView){
-            android.widget.AbsListView list=(android.widget.AbsListView)v;
-            if(list.getCacheColorHint()!=0){
-                if(!listColors.containsKey(list))listColors.put(list,list.getCacheColorHint());
-                list.setCacheColorHint(0);
-            }
-        }
-        Drawable bg=v.getBackground();
-        if(bg!=null&&bg!=nativeGlass&&!(bg instanceof android.graphics.drawable.RippleDrawable)
-                &&!(v instanceof android.widget.ImageView)&&v.getHeight()>12*density){
-            backgrounds.put(v,bg);replaceBackground(v,null);
-        }
-        if(v instanceof ViewGroup){
-            ViewGroup group=(ViewGroup)v;
-            for(int i=0;i<group.getChildCount();i++)clearQualityRows(group.getChildAt(i),width,depth+1);
-        }
-    }
-    // A fixed dialog viewport may host a translated slider/preset group.
-    private float contentTop(View v,int depth){
-        if(depth>8||!(v instanceof ViewGroup))return 0;
-        ViewGroup g=(ViewGroup)v;
-        View body=null;
-        for(int i=0;i<g.getChildCount();i++){
-            View child=g.getChildAt(i);
-            if(child.getVisibility()!=View.VISIBLE||child.getWidth()<v.getWidth()*.75f
-                    ||child.getHeight()<v.getHeight()*.60f)continue;
-            if(body==null||child.getHeight()>body.getHeight())body=child;
-        }
-        if(body==null)return 0;
-        float offset=body.getTranslationY()+Math.max(0,body.getTop()-v.getScrollY()-v.getPaddingTop());
-        return Math.max(0,offset)+contentTop(body,depth+1);
-    }
-    private float lastTop=-1;
     private SheetFinish finish;
     private final class SheetFinish extends Drawable{
         final android.graphics.RenderNode node=new android.graphics.RenderNode("KrakenSheetContent");
@@ -1118,6 +1152,9 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         }
         // The quality list has independent header/list backgrounds; composite
         // the whole registered surface so opaque child rows cannot hide the glass.
+        Integer type=submenus.get(v);
+        wholeSheet=qualityViews.containsKey(v)||type!=null&&(type==1||type==2||type==3);
+        if(wholeSheet)return; // compositor runs on the entire native moving View.
         if(special(v)||reelHostCached){
             finish=new SheetFinish(v);
             v.setForeground(finish);
@@ -1179,9 +1216,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             View child=e.getKey();if(child!=null&&(child.getBackground()==null||child.getBackground()==nativeGlass))replaceBackground(child,e.getValue());
         }
         backgrounds.clear();
-        for(java.util.Map.Entry<android.widget.AbsListView,Integer> e:listColors.entrySet())
-            if(e.getKey()!=null&&e.getKey().getCacheColorHint()==0)e.getKey().setCacheColorHint(e.getValue());
-        listColors.clear();
+
     }
     private void bind(View v){
         attachNativeBackground(v);
@@ -1211,15 +1246,25 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                 Labels current=new Labels();current.visit(v,0);
                 if(current.kind()==1||registeredQuality(v.getRootView(),h)!=null){submenus.put(v,1);kind=1;}
             }
-            if(kind==1)clearQualityRows(v,w,0);
-            float top=kind==2||kind==3?Math.min(height-1,contentTop(v,0)):0;
-            boolean modeChanged=kind!=lastKind||lastTop!=top;lastKind=kind;lastTop=top;
-            shader.setFloatUniform("sheetTop",top);
+            boolean resync=wholeSheet&&now-lastSurfaceCheck>=160;
+            if(resync){
+                lastSurfaceCheck=now;
+                View registered=kind==1?registeredQuality(v.getRootView(),h):null;
+                View complete=outerSubmenu(registered!=null?registered:v,h,kind);
+                if(complete!=v&&ancestor(complete,v)){
+                    complete.post(()->{if(actuallyVisible(complete))install(complete,h);});
+                }
+            }
+            boolean modeChanged=kind!=lastKind;lastKind=kind;
+            shader.setFloatUniform("sheetTop",0f);
             if(finish!=null){
                 if(v.getForeground()!=finish){restore(v);return true;}
                 finish.record(v);
-            }else if(modeChanged&&kind!=0&&nativeGlass==null)clearPlates(v,w,0);
-            if(!modeChanged&&!themeChanged&&!videoChanged&&x==lastX&&y==lastY&&w==lastW&&height==lastH)return true;
+            }else if(!wholeSheet&&modeChanged&&kind!=0&&nativeGlass==null)clearPlates(v,w,0);
+            if(!modeChanged&&!themeChanged&&!videoChanged&&x==lastX&&y==lastY&&w==lastW&&height==lastH){
+                if(resync&&sheetEffect!=null)v.setRenderEffect(sheetEffect);
+                return true;
+            }
 
             if(videoChanged){videoFrame=vf;videoShader=vf!=null?bitmapShader(vf.bitmap):backdrop;}
             lastX=x;lastY=y;lastW=w;lastH=height;
@@ -1253,7 +1298,10 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             }else if(finish!=null){
                 finish.node.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader,"scene"));
                 finish.invalidateSelf();
-            }else v.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader,"scene"));
+            }else{
+                sheetEffect=RenderEffect.createRuntimeShaderEffect(shader,"scene");
+                v.setRenderEffect(sheetEffect);
+            }
         }catch(RuntimeException|LinkageError e){restore(v);Log.w("KrakenGlass","Native menu compositor failed",e);}
         return true;
     }
