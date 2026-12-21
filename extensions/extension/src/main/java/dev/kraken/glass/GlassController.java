@@ -327,14 +327,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 shieldOwned=false;pressed=false;dragging=false;dragWindowX=Float.NaN;lastDragTab=-1;break;
             default:break;
         }
-        invalidatePillRegion();return true;
-    }
-    // Invalidate only the pill's damage region, not the whole bar/overlay.
-    // Full-width damage forces YouTube's feed hierarchy to re-record every
-    // frame the pill moves, which is the remaining frame-rate cap.
-    private void invalidatePillRegion(){
-        if(glass!=null&&glass.prepared&&root!=null)glass.invalidatePillRegion();
-        else bar.postInvalidateOnAnimation();
+        bar.postInvalidateOnAnimation();return true;
     }
     private static final class TouchShield extends View{
         final GlassController controller;
@@ -795,34 +788,12 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         // (whatever the display refresh rate is) until the pill settles.
         boolean animating;
         private boolean framePosted;
-        private final Rect lastDamage=new Rect(),damage=new Rect();
-        private float lastDamageCenter=Float.NaN;
         private final android.view.Choreographer.FrameCallback frameTick=new android.view.Choreographer.FrameCallback(){
             @Override public void doFrame(long frameTimeNanos){
                 framePosted=false;
-                if(animating&&c.bar.isAttachedToWindow())invalidatePillRegion();
+                if(animating&&c.bar.isAttachedToWindow())c.bar.postInvalidateOnAnimation();
             }
         };
-        void invalidatePillRegion(){
-            if(c.root==null||pill.isEmpty()){invalidateSelf();return;}
-            int pad=Math.round(6*c.density);
-            damage.set(Math.round(pill.left+ox-c.rootXY[0])-pad,
-                Math.round(pill.top+oy-c.rootXY[1]+entryOffset)-pad,
-                Math.round(pill.right+ox-c.rootXY[0])+pad,
-                Math.round(pill.bottom+oy-c.rootXY[1]+entryOffset)+pad);
-            float center=pill.centerX();
-            if(lastDamage.isEmpty()){c.root.invalidate(damage);}
-            else{
-                Rect union=new Rect(lastDamage);union.union(damage);
-                // Expand by predicted travel so the next frame's pill is
-                // inside this frame's damage region and never clipped.
-                float velocity=Float.isNaN(lastDamageCenter)?0:Math.abs(center-lastDamageCenter);
-                int expandX=Math.round(28*c.density+velocity*2f);
-                union.inset(-expandX,-Math.round(14*c.density));
-                c.root.invalidate(union);
-            }
-            lastDamage.set(damage);lastDamageCenter=center;
-        }
         private long lastForeground;
         private RenderEffect blurEffect;
         private float lastBlur=-1;
@@ -1035,17 +1006,16 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 entryOffset=Math.max(c.bounds.height()+c.density*12,c.rootXY[1]+c.root.getHeight()-c.bounds.top)*remain*remain*remain;
                 if(t>=1f){entryStart=0;entryOffset=0f;}
             }
-            boolean wasPrepared=prepared;
             prepared=true;
             animating=moving||entering;
-            if(animating&&!framePosted){
-                framePosted=true;
-                android.view.Choreographer.getInstance().postFrameCallback(frameTick);
+            if(animating){
+                c.bar.postInvalidateOnAnimation();
+                if(!framePosted){
+                    framePosted=true;
+                    android.view.Choreographer.getInstance().postFrameCallback(frameTick);
+                }
             }
-            if(!wasPrepared||entering||settled||capture||redrawIcons||configChanged||moved){
-                lastDamage.setEmpty();lastDamageCenter=Float.NaN;
-                invalidateSelf();
-            }else if(moving)invalidatePillRegion();
+            if(moving||entering||settled||capture||redrawIcons||configChanged)invalidateSelf();
         }
         @Override public void draw(Canvas canvas){
             if(c.modal||c.suspended||!prepared||!canvas.isHardwareAccelerated())return;

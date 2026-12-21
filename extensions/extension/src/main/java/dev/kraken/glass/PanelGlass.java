@@ -1118,25 +1118,40 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         }
     }
     // The outer shell can be a stationary full-height coordinator while the
-    // actual sheet content (slider/grid, header/list) translates inside it
-    // during drag/expand. Track the dominant body's bounds so the glass
-    // box moves with the text instead of staying at its install position.
+    // actual sheet content translates inside it during drag/expand. Track
+    // the union of the sheet's sections (header + list + footer, or slider
+    // + preset grid) so the glass box moves with the text and never clips
+    // a section out of the mask.
     private void contentBounds(View v,int depth,float[] out){
         out[0]=0;out[1]=v.getHeight();
         if(depth>8||!(v instanceof ViewGroup))return;
-        ViewGroup g=(ViewGroup)v;View body=null;
+        ViewGroup g=(ViewGroup)v;
+        float top=Float.MAX_VALUE,bottom=0;int sections=0;View dominant=null;
         for(int i=0;i<g.getChildCount();i++){
             View child=g.getChildAt(i);
-            if(child.getVisibility()!=View.VISIBLE||child.getWidth()<v.getWidth()*.75f
-                    ||child.getHeight()<v.getHeight()*.60f)continue;
-            if(body==null||child.getHeight()>body.getHeight())body=child;
+            if(child.getVisibility()!=View.VISIBLE||child.getAlpha()<0.05f
+                    ||child.getWidth()<v.getWidth()*.32f||child.getHeight()<1)continue;
+            // A full-height plain plate is a background/dim layer, not a
+            // section; including it would pin the mask to the whole shell.
+            if(!(child instanceof ViewGroup)&&child.getHeight()>=v.getHeight()*.92f
+                    &&g.getChildCount()>1)continue;
+            sections++;
+            if(child.getWidth()>=v.getWidth()*.90f&&child.getHeight()>=v.getHeight()*.90f)
+                dominant=child;
+            top=Math.min(top,child.getTop()+child.getTranslationY());
+            bottom=Math.max(bottom,child.getBottom()+child.getTranslationY());
         }
-        if(body==null)return;
-        float offset=body.getTranslationY()+body.getTop()-v.getScrollY()-v.getPaddingTop();
-        float[] contentTmp=new float[2];
-        contentBounds(body,depth+1,contentTmp);
-        out[0]=Math.max(0,offset+contentTmp[0]);
-        out[1]=Math.min(v.getHeight(),offset+contentTmp[1]);
+        if(sections==0)return;
+        if(dominant!=null&&sections==1){
+            float offset=dominant.getTranslationY()+dominant.getTop()-v.getScrollY()-v.getPaddingTop();
+            float[] inner=new float[2];
+            contentBounds(dominant,depth+1,inner);
+            out[0]=Math.max(0,offset+inner[0]);
+            out[1]=Math.min(v.getHeight(),offset+inner[1]);
+        }else{
+            out[0]=Math.max(0,top-v.getScrollY()-v.getPaddingTop());
+            out[1]=Math.min(v.getHeight(),bottom-v.getScrollY()-v.getPaddingTop());
+        }
         if(out[1]<=out[0]){out[0]=0;out[1]=v.getHeight();}
     }
     private final WeakHashMap<android.widget.AbsListView,Integer> listColors=new WeakHashMap<>();
@@ -1153,9 +1168,11 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         }
         Drawable bg=v.getBackground();
         if(bg!=null&&bg!=nativeGlass&&!(bg instanceof android.graphics.drawable.RippleDrawable)
-                &&!(v instanceof android.widget.ImageView)&&v.getHeight()>12*density
-                &&!backgrounds.containsKey(v)){
-            backgrounds.put(v,bg);replaceBackground(v,null);
+                &&!(v instanceof android.widget.ImageView)&&v.getHeight()>12*density){
+            // Recycled rows can regain an opaque plate; clear it again while
+            // keeping the first original for restore on dismiss.
+            if(!backgrounds.containsKey(v))backgrounds.put(v,bg);
+            replaceBackground(v,null);
         }
         if(v instanceof ViewGroup){
             ViewGroup group=(ViewGroup)v;
@@ -1323,7 +1340,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                 ||Math.abs(contentBottom-lastContentBottom)>0.5f;
             if(boundsChanged)lastGeometryChange=now;
             lastContentTop=contentTop;lastContentBottom=contentBottom;
-            if(kind==1)clearQualityRows(v,w,0);
+            if(kind==1||kind==3)clearQualityRows(v,w,0);
             boolean modeChanged=kind!=lastKind||boundsChanged;lastKind=kind;
             shader.setFloatUniform("sheetTop",contentTop);
             shader.setFloatUniform("sheetBottom",contentBottom);
