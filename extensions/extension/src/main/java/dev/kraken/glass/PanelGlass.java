@@ -1275,9 +1275,11 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             // moved/resized, redraw so the glass box follows the text.
             v.getLocationOnScreen(xy);
             int kind=submenus.containsKey(v)?submenus.get(v):qualityViews.containsKey(v)?1:0;
-            if(kind>=1&&kind<=3)contentBounds(v,0,contentBounds);
-            else{contentBounds[0]=0;contentBounds[1]=v.getHeight();}
-            if(kind>=1&&kind<=3&&contentBounds[1]-contentBounds[0]<24*density){restore(v);return;}
+            contentBounds(v,0,contentBounds);
+            // Sheet is exiting / content mostly gone: drop the glass now
+            // instead of leaving a faint empty box during dismissal.
+            if(contentBounds[1]-contentBounds[0]<24*density
+                    ||contentBounds[0]>v.getHeight()*.45f){restore(v);return;}
             if(xy[0]!=lastX||xy[1]!=lastY||v.getWidth()!=lastW||v.getHeight()!=lastH
                     ||Math.abs(contentBounds[0]-lastContentTop)>0.5f
                     ||Math.abs(contentBounds[1]-lastContentBottom)>0.5f){
@@ -1356,8 +1358,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                     complete.post(()->{if(actuallyVisible(complete))install(complete,h);});
                 }
             }
-            if(kind>=1&&kind<=3)contentBounds(v,0,contentBounds);
-            else{contentBounds[0]=0;contentBounds[1]=height;}
+            contentBounds(v,0,contentBounds);
             float contentTop=contentBounds[0],contentBottom=contentBounds[1];
             boolean boundsChanged=Math.abs(contentTop-lastContentTop)>0.5f
                 ||Math.abs(contentBottom-lastContentBottom)>0.5f;
@@ -1370,8 +1371,10 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                 +" frame="+frame.bitmap.getWidth()+"x"+frame.bitmap.getHeight()
                 +" at "+frame.x+","+frame.y+" dark="+dark);
             lastKind=kind;
-            shader.setFloatUniform("sheetTop",contentTop);
-            shader.setFloatUniform("sheetBottom",contentBottom);
+            shader.setFloatUniform("sheetTop",kind>=1&&kind<=3?contentTop:0f);
+            // Bottom sheets are bottom-anchored: never let the mask bottom
+            // clip the footer/More row when content scrolls under it.
+            shader.setFloatUniform("sheetBottom",height);
             if(finish!=null){
                 if(v.getForeground()!=finish){restore(v);return true;}
                 finish.record(v);
@@ -1384,16 +1387,16 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             if(videoChanged){videoFrame=vf;videoShader=vf!=null?bitmapShader(vf.bitmap):backdrop;}
             lastX=x;lastY=y;lastW=w;lastH=height;
             matrix.setScale(frame.w/(float)frame.bitmap.getWidth(),frame.h/(float)frame.bitmap.getHeight());
-            matrix.postTranslate(frame.x-x,frame.y-y);backdrop.setLocalMatrix(matrix);
+            matrix.postTranslate(frame.x-x,frame.y-y-contentTop);backdrop.setLocalMatrix(matrix);
             shader.setInputShader("backdrop",backdrop);
             // Large radii have already been filtered before bilinear upsampling.
             shader.setFloatUniform("videoBlur",Math.min(5f,KrakenSettings.menuBlur()));
             if(videoFrame!=null){
                 Rect f=videoFrame.full,r=videoFrame.visible;
                 Matrix vm=new Matrix();vm.setScale(f.width()/(float)videoFrame.bitmap.getWidth(),f.height()/(float)videoFrame.bitmap.getHeight());
-                vm.postTranslate(f.left-x,f.top-y);videoShader.setLocalMatrix(vm);
+                vm.postTranslate(f.left-x,f.top-y-contentTop);videoShader.setLocalMatrix(vm);
                 shader.setInputShader("video",videoShader);
-                shader.setFloatUniform("videoArea",r.left-x,r.top-y,r.right-x,r.bottom-y);
+                shader.setFloatUniform("videoArea",r.left-x,r.top-y-contentTop,r.right-x,r.bottom-y-contentTop);
                 shader.setFloatUniform("hasVideo",1f);
             }else{
                 shader.setInputShader("video",backdrop);shader.setFloatUniform("videoArea",0f,0f,0f,0f);shader.setFloatUniform("hasVideo",0f);
