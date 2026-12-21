@@ -37,8 +37,53 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private static WeakReference<Activity> activity=new WeakReference<>(null);
     private static final WeakHashMap<View,Long> scans=new WeakHashMap<>();
     private static final WeakHashMap<View,WeakReference<View>> visibleSheets=new WeakHashMap<>();
+    private static final WeakHashMap<View,WeakReference<View>> visibleShareWrappers=new WeakHashMap<>();
     private static final WeakHashMap<View,PanelGlass> installed=new WeakHashMap<>();
     private static final WeakHashMap<View,PanelGlass> byHost=new WeakHashMap<>();
+    private static final WeakHashMap<View,Boolean> qualityViews=new WeakHashMap<>();
+    static void qualityView(View v){
+        if(!enabled()||qualityViews.containsKey(v))return;
+        Activity a=owner(v.getContext());if(a==null)return;
+        qualityViews.put(v,true);
+        resumed(a);View host=a.getWindow().getDecorView();
+        // The list is created before its DialogFragment has measured a window.
+        // Reuse that very view, waiting only for native layout.
+        View.OnAttachStateChangeListener listener=new View.OnAttachStateChangeListener(){
+            @Override public void onViewAttachedToWindow(View view){
+                watchQuality(view,host);
+            }
+            @Override public void onViewDetachedFromWindow(View view){}
+        };
+        v.addOnAttachStateChangeListener(listener);
+        if(v.isAttachedToWindow())watchQuality(v,host);
+    }
+    private static void watchQuality(View v,View host){
+        ViewTreeObserver observer=v.getViewTreeObserver();
+        if(!observer.isAlive())return;
+        observer.addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener(){
+            int tries;
+            @Override public boolean onPreDraw(){
+                boolean done=!enabled()||!v.isAttachedToWindow()||++tries>45;
+                if(!done&&validSurface(v,host)&&safePanel(v,host)){
+                    Backdrop b=backdrops.get(host);
+                    if(b!=null&&v.getRootView()!=host.getRootView()&&!b.externalOpen(host))
+                        freeze(host,v.getRootView());
+                    if(b!=null&&b.externalOpen(host))b.captureWindow(100);
+                    done=install(v,host);
+                }
+                if(done&&observer.isAlive())observer.removeOnPreDrawListener(this);
+                return true;
+            }
+        });
+        v.postInvalidateOnAnimation();
+    }
+    private static View registeredQuality(View root,View host){
+        for(View v:qualityViews.keySet()){
+            if(v!=null&&v.getRootView()==root.getRootView()&&actuallyVisible(v)
+                    &&validSurface(v,host)&&safePanel(v,host))return v;
+        }
+        return null;
+    }
     // Only explicit menu IDs are safe in the activity. Generic containers
     // can also be persistent parts of the watch page.
     private static final String[] SHEETS={"player_settings_menu","settings_menu","share_panel",
@@ -166,7 +211,8 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         }
         @Override public boolean onPreDraw(){
             View v=root.get();if(v==null||!enabled())return true;
-            if(SystemClock.uptimeMillis()>=navigationUntil&&!externalOpen(v)&&!inspect(v)&&v.hasWindowFocus())captureWindow(320);
+            long now=SystemClock.uptimeMillis();
+            if(now>=navigationUntil&&v.hasWindowFocus()&&!externalOpen(v)&&!inspect(v)&&now-last>=320)captureWindow(320);
             return true;
         }
         void captureWindow(int interval){
@@ -174,7 +220,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             if(v==null||w==null||!enabled()||pending||v.getWidth()<80||v.getHeight()<80)return;
             long now=SystemClock.uptimeMillis();if(now-last<interval)return;
             boolean externalNow=externalOpen(v);
-            if(!externalNow&&(!v.hasWindowFocus()||findSheet(v)!=null))return;
+            if(!externalNow&&(now<navigationUntil||!v.hasWindowFocus()||findSheet(v)!=null))return;
             last=now;int[] xy=new int[2];v.getLocationOnScreen(xy);
             int vw=v.getWidth(),vh=v.getHeight();
             Bitmap bitmap=Bitmap.createBitmap(Math.max(1,vw/2),Math.max(1,vh/2),Bitmap.Config.ARGB_8888);
@@ -184,7 +230,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                     pending=false;View target=root.get();
                     if(result==PixelCopy.SUCCESS&&target!=null&&enabled()
                        &&target.getWidth()==vw&&target.getHeight()==vh
-                       &&(externalOpen(target)||(target.hasWindowFocus()&&findSheet(target)==null)))
+                       &&(externalOpen(target)||(SystemClock.uptimeMillis()>=navigationUntil&&target.hasWindowFocus()&&findSheet(target)==null)))
                         clean=new Frame(bitmap,xy[0],xy[1],vw,vh);
                     else bitmap.recycle();
                 },MAIN);
@@ -321,7 +367,8 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                             if(decor.getRootView()==host.getRootView()){
                                 observer.removeOnPreDrawListener(this);return true;
                             }
-                            View sheet=findSheet(decor);
+                            View sheet=registeredQuality(decor,host);
+                            if(sheet==null)sheet=findSheet(decor);
                             if(sheet==null)sheet=engagementSurface(decor,host);
                             if(sheet==null)sheet=findSheet(decor,POPUP_SHEETS);
                             if(sheet==null&&!dialog&&(decor.getHeight()<host.getHeight()*0.94f||decor.getWidth()<host.getWidth()*0.82f))sheet=popupContent(decor);
@@ -341,7 +388,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     }
     static void prioritizeNavigation(View root){
         Backdrop b=backdrops.get(root);
-        if(b!=null)b.navigationUntil=SystemClock.uptimeMillis()+420;
+        if(b!=null)b.navigationUntil=SystemClock.uptimeMillis()+550;
     }
     static boolean externalPopup(View root){
         Backdrop b=backdrops.get(root);
@@ -388,14 +435,15 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         WeakReference<View> ref=visibleSheets.get(root);View sheet=ref==null?null:ref.get();
         if(prev==null||now-prev>=90||sheet!=null&&!actuallyVisible(sheet)){
             scans.put(root,now);sheet=findSheet(root);visibleSheets.put(root,new WeakReference<>(sheet));
+            visibleShareWrappers.put(root,new WeakReference<>(visibleId(root,"unified_share_panel")));
             if(sheet!=null&&enabled()&&!installed.containsKey(sheet)){
                 View candidate=sheet;candidate.post(()->{if(candidate.isShown())install(candidate,root);});
             }
         }
         if(sheet!=null&&actuallyVisible(sheet)&&validSurface(sheet,root)&&safePanel(sheet,root))return true;
         // A fullscreen share wrapper is a modal, but is not itself a glass panel.
-        int id=viewId(root,"unified_share_panel");
-        View share=id==0?null:root.findViewById(id);
+        WeakReference<View> shareRef=visibleShareWrappers.get(root);
+        View share=shareRef==null?null:shareRef.get();
         return share!=null&&actuallyVisible(share);
     }
     private static boolean actuallyVisible(View v){
@@ -445,6 +493,8 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         return null;
     }
     private static View findSheet(View root){
+        View quality=registeredQuality(root,root);
+        if(quality!=null)return quality;
         View menu=findSheet(root,SHEETS);
         if(menu!=null)return menu;
         if(root.getWidth()>root.getHeight()){
@@ -556,7 +606,8 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             if(old==v)return true;
             // Never layer glass on a parent and its child; keep the existing
             // actual native surface for the lifetime of this popup.
-            if(old!=null&&actuallyVisible(old)&&(ancestor(old,v)||ancestor(v,old)))return true;
+            if(old!=null&&actuallyVisible(old)&&(ancestor(old,v)||ancestor(v,old))
+                    &&!qualityViews.containsKey(v))return true;
             previous.restore(old);
         }
         if(installed.containsKey(v))return true;
@@ -706,6 +757,8 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         if(v.getRootView()==host.getRootView()&&v.getWidth()>host.getWidth()*0.90f&&v.getHeight()>host.getHeight()*0.88f)return false;
         if(comments(v))return false;
         if(v.getRootView()!=host.getRootView()&&comments(v.getRootView()))return false;
+        // Only the native list registered by the quality fragment is allowed.
+        if(qualityViews.containsKey(v))return true;
         if((visibleId(v,"shorts_engagement_panel_top_bar")!=null||visibleId(v,"engagement_panel_top_bar")!=null)&&shortsDescription(v.getRootView(),host)==v)return true;
         if(v.getRootView()!=host.getRootView()){
             View panel=visibleId(v,"engagement_panel");
@@ -748,7 +801,9 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             if(wrapper.getWidth()>v.getWidth()*1.40f||wrapper.getHeight()>v.getHeight()*2.0f)break;
             if(wrapper.getBackground()!=null)clearBackground(wrapper);
         }
-        if(hardwareMenu(v)||paintedContent(v,0)||v.getRootView()!=host.get()&&v.getHeight()<240f*density)return;
+        // The quality list has independent header/list backgrounds; composite
+        // the whole registered surface so opaque child rows cannot hide the glass.
+        if(qualityViews.containsKey(v)||hardwareMenu(v)||paintedContent(v,0)||v.getRootView()!=host.get()&&v.getHeight()<240f*density)return;
         // Prefer replacing a real native panel drawable. No RenderEffect is
         // applied to glyphs/icons in this path, including white share-app logos.
         boolean found=visibleBackground(v);

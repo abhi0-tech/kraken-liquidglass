@@ -27,6 +27,14 @@ private object PivotSelection : Fingerprint(
     filters = listOf(methodCall(name = "setSelected"))
 )
 
+// The advanced quality list is a different native dialog fragment from
+// the player settings menu. Its fragment tag is stable in the target build.
+private object QualityListFragment : Fingerprint(
+    accessFlags = listOf(AccessFlags.PUBLIC, AccessFlags.FINAL),
+    returnType = "V",
+    filters = listOf(app.morphe.patcher.string("VIDEO_QUALITIES_MENU_BOTTOM_SHEET_FRAGMENT"))
+)
+
 private object PivotTouch : Fingerprint(
     definingClass = PIVOT,
     name = "dispatchTouchEvent",
@@ -93,6 +101,28 @@ val liquidGlassPatch = patch(
                 nop
             """
         )
+
+        // Register the real returned list surface, including Morphe's optional
+        // "current quality" header. No changes to quality selection or playback.
+        if (QualityListFragment.matchOrNull() != null) {
+            val qualityViews = QualityListFragment.classDef.methods.filter {
+                it.returnType == "Landroid/view/View;" &&
+                    it.parameterTypes.map { p -> p.toString() } == listOf(
+                        "Landroid/view/LayoutInflater;", "Landroid/view/ViewGroup;", "Landroid/os/Bundle;"
+                    ) && it.implementation != null
+            }
+            qualityViews.forEach { method ->
+                val returns = method.instructions.mapIndexedNotNull { i, insn ->
+                    if (insn.opcode == Opcode.RETURN_OBJECT &&
+                        insn is com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction)
+                        i to insn.registerA else null
+                }
+                returns.asReversed().forEach { (i, register) ->
+                    method.addInstructionsAtControlFlowLabel(i,
+                        "invoke-static/range {v$register .. v$register}, $BRIDGE->qualityView(Landroid/view/View;)V")
+                }
+            }
+        }
 
         // Native Shorts view creation confirmed in the clean and patched 21.35.448 APKs.
         val shortsViewCreated = mutableClassDefBy("Lmfc;").methods.firstOrNull {

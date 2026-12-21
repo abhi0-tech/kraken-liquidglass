@@ -27,6 +27,10 @@ public final class GlassBridge {
         try { GlassController.attach(bar); return GlassController.touch(bar, event); }
         catch (RuntimeException | LinkageError e) { Log.w("KrakenGlass", "Touch hook failed", e); return false; }
     }
+    public static void qualityView(View view){
+        if(Build.VERSION.SDK_INT>=33&&view!=null)try{PanelGlass.qualityView(view);}
+        catch(RuntimeException|LinkageError e){Log.w("KrakenGlass","Quality sheet hook unavailable",e);}
+    }
     public static void popupShown(Object popup){if(Build.VERSION.SDK_INT>=33)PanelGlass.shown(popup);}
     public static void shortsRoot(View view){if(Build.VERSION.SDK_INT>=33)PlayerClearance.registerShorts(view);}
     public static void shortsViewport(View v){if(Build.VERSION.SDK_INT>=33)PlayerClearance.registerViewport(v);}
