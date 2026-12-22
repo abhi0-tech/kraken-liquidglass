@@ -910,7 +910,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             entryStart=SystemClock.uptimeMillis();entryOffset=Math.max(c.bounds.height()+c.density*12,c.rootXY[1]+c.root.getHeight()-c.bounds.top);
             lastCapture=0;c.bar.postInvalidateOnAnimation();
         }
-        private RenderEffect glowEffect;private float lastHalo=-1,lastGlowStrength=-1;
+        private RenderEffect glowEffect,glyphGlow;private float lastHalo=-1,lastGlowStrength=-1;
         private final Spring left=new Spring(),right=new Spring(),lift=new Spring();
         private float lastCenter=Float.NaN;
         private final RectF capsule=new RectF(),pill=new RectF(),tab=new RectF();
@@ -1125,6 +1125,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                     }
                     glow=glowEffect;
                 }
+                glyphGlow=glow;
                 glyphs.setRenderEffect(glow);
             }
             if(!prepared||moved||moving||settled||configChanged||redrawIcons){
@@ -1159,7 +1160,14 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                     iconShader.setFloatUniform("chromatic",KrakenSettings.chromatic()&&!save?1f:0f);
                     iconShader.setFloatUniform("strengthScale",KrakenSettings.strength()/100f);
                     iconShader.setFloatUniform("roundness",KrakenSettings.rounding()/100f);
-                    glyphs.setRenderEffect(RenderEffect.createRuntimeShaderEffect(iconShader,"scene"));
+                    // Chain, don't replace: icon refraction inner,
+                    // contrast glow outer, so both survive.
+                    RenderEffect iconFx=RenderEffect.createRuntimeShaderEffect(iconShader,"scene");
+                    glyphs.setRenderEffect(glyphGlow!=null
+                        ? RenderEffect.createChainEffect(glyphGlow,iconFx)
+                        : iconFx);
+                }else{
+                    glyphs.setRenderEffect(glyphGlow);
                 }
             }
             boolean entering=entryStart!=0;
