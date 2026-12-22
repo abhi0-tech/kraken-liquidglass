@@ -1004,7 +1004,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 float minX=c.bounds.left+innerPadding,maxX=c.bounds.right-innerPadding;
                 float pillWidth=c.pillWidth();
                 center=Math.max(minX,Math.min(maxX,center));
-                float halfRest=pillWidth/2;
+                float halfRest=pillWidth/2*0.95f; // a touch smaller, close to the navbar
                 if(changed&&!continuing){left.snap(center);right.snap(halfRest);}
                 if(!continuing&&(!prepared||Float.isNaN(left.value)))left.snap(center);
                 // Analytic spring (Glisse-style): exact at any refresh
@@ -1041,7 +1041,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 middle=Math.max(activeMin+half*0.45f,Math.min(activeMax-half*0.45f,middle));
                 float cy=capsule.centerY();
                 float room=Math.max(pillHeight*.5f,c.rootXY[1]+c.root.getHeight()-oy-cy);
-                float renderedHeight=Math.min(2f*room,pillHeight*(1+0.62f*l)*(1-stretch*0.55f));
+                float renderedHeight=Math.min(2f*room,pillHeight*0.95f*(1+0.62f*l)*(1-stretch*0.55f));
                 pill.set(middle-half-ox,cy-renderedHeight/2,middle+half-ox,cy+renderedHeight/2);
                 moving|=left.moving()||right.moving();
             }else pill.setEmpty();
@@ -1123,18 +1123,20 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(!prepared||moved||moving||settled||configChanged||redrawIcons){
                 hasPill=!pill.isEmpty();
                 if(hasPill){
-                    // The lens refracts the navbar itself — backdrop, base
-                    // glass and its rim lighting — never the glyphs.
-                    // Sampling the glyphs into the lens while also drawing
-                    // them underneath produced bent duplicate icons at the
-                    // lens edge. Glyphs draw once, crisp, on top.
+                    // The lens refracts everything under it: backdrop,
+                    // base glass with its rim lighting and edge, and the
+                    // navbar icons with chromatic aberration. Duplicates
+                    // came from also drawing the unwarped glyphs under
+                    // the lens; draw() now clips the glyph layer out of
+                    // the pill, so icons exist once — warped inside the
+                    // lens, normal outside it.
                     int px=(int)Math.floor(pill.left)-3,py=(int)Math.floor(pill.top)-3;
                     int pw=(int)Math.ceil(pill.right)-px+3,ph=(int)Math.ceil(pill.bottom)-py+3;
                     pillNode.setPosition(px,py,px+pw,py+ph);
                     Canvas pc=pillNode.beginRecording(pw,ph);
                     try{
                         pc.translate(-px,-py);
-                        pc.drawRenderNode(scene);pc.drawRenderNode(base);
+                        pc.drawRenderNode(scene);pc.drawRenderNode(base);pc.drawRenderNode(glyphs);
                     }finally{pillNode.endRecording();}
                     pillShader.setFloatUniform("pill",pill.left-px,pill.top-py,pill.right-px,pill.bottom-py);
                     pillShader.setFloatUniform("dark",c.dark()?1f:0f);
@@ -1177,7 +1179,18 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 canvas.translate(getBounds().left,getBounds().top+entryOffset);
                 canvas.drawRenderNode(base);
                 if(hasPill)canvas.drawRenderNode(pillNode);
-                canvas.drawRenderNode(glyphs);
+                if(hasPill&&!pill.isEmpty()){
+                    // Icons inside the pill come from the lens itself
+                    // (refracted + chromatic); clip the normal glyph
+                    // layer out of the pill so they are never doubled.
+                    int glyphSave=canvas.save();
+                    android.graphics.Path mask=new android.graphics.Path();
+                    float radius=Math.min(pill.width(),pill.height())/2f*(KrakenSettings.rounding()/100f);
+                    mask.addRoundRect(pill,radius,radius,android.graphics.Path.Direction.CW);
+                    canvas.clipOutPath(mask);
+                    canvas.drawRenderNode(glyphs);
+                    canvas.restoreToCount(glyphSave);
+                }else canvas.drawRenderNode(glyphs);
             }catch(RuntimeException|LinkageError e){c.fail(e);}
             finally{canvas.restoreToCount(saved);}
         }
