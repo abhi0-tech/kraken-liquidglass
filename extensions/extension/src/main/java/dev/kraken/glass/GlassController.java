@@ -901,7 +901,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         private final RenderNode scene=new RenderNode("KrakenScene"),base=new RenderNode("KrakenBase"),
             pillNode=new RenderNode("KrakenMovingLens"),glyphs=new RenderNode("KrakenGlyphs");
         private final RuntimeShader baseShader=new RuntimeShader(GlassShader.BAR_LAYER),
-            pillShader=new RuntimeShader(GlassShader.PILL_LAYER),glowShader=new RuntimeShader(GlassShader.GLOW);
+            pillShader=new RuntimeShader(GlassShader.PILL_LAYER),glowShader=new RuntimeShader(GlassShader.GLOW),
+            iconShader=new RuntimeShader(GlassShader.ICONS);
         private boolean hasPill,rebuild;
         private float entryOffset;
         private long entryStart;
@@ -1129,20 +1130,20 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(!prepared||moved||moving||settled||configChanged||redrawIcons){
                 hasPill=!pill.isEmpty();
                 if(hasPill){
-                    // The lens refracts everything under it: backdrop,
-                    // base glass with its rim lighting and edge, and the
-                    // navbar icons with chromatic aberration. Duplicates
-                    // came from also drawing the unwarped glyphs under
-                    // the lens; draw() now clips the glyph layer out of
-                    // the pill, so icons exist once — warped inside the
-                    // lens, normal outside it.
+                    // Two refraction paths: the lens shader bends the
+                    // navbar itself (backdrop, base glass, rim light and
+                    // edge) in every direction, while the glyph layer
+                    // gets its own shader that bends icons horizontally
+                    // only — left/right edges, never top/bottom, which
+                    // stretched icons vertically. Icon bend is at full
+                    // strength the moment the pill edge reaches them.
                     int px=(int)Math.floor(pill.left)-3,py=(int)Math.floor(pill.top)-3;
                     int pw=(int)Math.ceil(pill.right)-px+3,ph=(int)Math.ceil(pill.bottom)-py+3;
                     pillNode.setPosition(px,py,px+pw,py+ph);
                     Canvas pc=pillNode.beginRecording(pw,ph);
                     try{
                         pc.translate(-px,-py);
-                        pc.drawRenderNode(scene);pc.drawRenderNode(base);pc.drawRenderNode(glyphs);
+                        pc.drawRenderNode(scene);pc.drawRenderNode(base);
                     }finally{pillNode.endRecording();}
                     pillShader.setFloatUniform("pill",pill.left-px,pill.top-py,pill.right-px,pill.bottom-py);
                     pillShader.setFloatUniform("dark",c.dark()?1f:0f);
@@ -1152,6 +1153,13 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                     pillShader.setFloatUniform("strengthScale",KrakenSettings.strength()/100f);
                     pillShader.setFloatUniform("roundness",KrakenSettings.rounding()/100f);
                     pillNode.setRenderEffect(RenderEffect.createRuntimeShaderEffect(pillShader,"scene"));
+                    iconShader.setFloatUniform("pill",pill.left,pill.top,pill.right,pill.bottom);
+                    iconShader.setFloatUniform("lift",save?0f:Math.max(l,0.35f));
+                    iconShader.setFloatUniform("pad",0f);
+                    iconShader.setFloatUniform("chromatic",KrakenSettings.chromatic()&&!save?1f:0f);
+                    iconShader.setFloatUniform("strengthScale",KrakenSettings.strength()/100f);
+                    iconShader.setFloatUniform("roundness",KrakenSettings.rounding()/100f);
+                    glyphs.setRenderEffect(RenderEffect.createRuntimeShaderEffect(iconShader,"scene"));
                 }
             }
             boolean entering=entryStart!=0;
@@ -1185,18 +1193,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 canvas.translate(getBounds().left,getBounds().top+entryOffset);
                 canvas.drawRenderNode(base);
                 if(hasPill)canvas.drawRenderNode(pillNode);
-                if(hasPill&&!pill.isEmpty()){
-                    // Icons inside the pill come from the lens itself
-                    // (refracted + chromatic); clip the normal glyph
-                    // layer out of the pill so they are never doubled.
-                    int glyphSave=canvas.save();
-                    android.graphics.Path mask=new android.graphics.Path();
-                    float radius=Math.min(pill.width(),pill.height())/2f*(KrakenSettings.rounding()/100f);
-                    mask.addRoundRect(pill,radius,radius,android.graphics.Path.Direction.CW);
-                    canvas.clipOutPath(mask);
-                    canvas.drawRenderNode(glyphs);
-                    canvas.restoreToCount(glyphSave);
-                }else canvas.drawRenderNode(glyphs);
+                canvas.drawRenderNode(glyphs);
             }catch(RuntimeException|LinkageError e){c.fail(e);}
             finally{canvas.restoreToCount(saved);}
         }
