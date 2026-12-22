@@ -911,7 +911,6 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         }
         private RenderEffect glowEffect;private float lastHalo=-1,lastGlowStrength=-1;
         private final Spring left=new Spring(),right=new Spring(),lift=new Spring();
-        private float centerTarget=Float.NaN;
         private float lastCenter=Float.NaN;
         private final RectF capsule=new RectF(),pill=new RectF(),tab=new RectF();
         private boolean prepared,lastSaving,foregroundDirty=true,wasMoving;
@@ -1014,7 +1013,6 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 // a tap slide is underdamped and overshoots a little
                 // before settling, carrying its velocity through
                 // rapid retargets.
-                centerTarget=center;
                 if(save)left.snap(center);
                 else if(c.dragging)left.step(center,2200f,84f,dt);
                 else left.step(center,850f,40f,dt);
