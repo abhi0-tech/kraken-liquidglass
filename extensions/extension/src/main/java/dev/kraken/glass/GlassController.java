@@ -1018,8 +1018,11 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 else left.step(center,850f,40f,dt);
                 // Velocity stretch: fast movement elongates the lens
                 // along travel and squashes it across, then it relaxes.
-                float stretch=Math.min(0.10f,Math.abs(left.velocity)/Math.max(1f,c.bounds.width()*2.2f))*Math.min(1f,l+0.35f);
-                float targetHalf=halfRest*(1+0.48f*l)*(1+stretch);
+                float stretch=Math.min(0.14f,Math.abs(left.velocity)/Math.max(1f,c.bounds.width()*2.2f))*Math.min(1f,l+0.35f);
+                // Reference lens: on lift the pill morphs into a near-
+                // circular lens about one tab wide, extending above and
+                // below the navbar, instead of a wide flat capsule.
+                float targetHalf=halfRest*(1+0.18f*l)*(1+stretch);
                 if(save)right.snap(targetHalf);else right.step(targetHalf,800f,38f,dt);
                 float middle=left.value,half=Math.max(1f,right.value);
                 float activeMin=Math.max(c.bounds.left+innerPadding-0.48f*c.bounds.height()*l,c.rootXY[0]+2*c.density);
@@ -1041,7 +1044,10 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 middle=Math.max(activeMin+half*0.45f,Math.min(activeMax-half*0.45f,middle));
                 float cy=capsule.centerY();
                 float room=Math.max(pillHeight*.5f,c.rootXY[1]+c.root.getHeight()-oy-cy);
-                float renderedHeight=Math.min(2f*room,pillHeight*0.95f*(1+0.62f*l)*(1-stretch*0.55f));
+                float restHeight=pillHeight*0.95f;
+                float lensHeight=pillWidth*0.98f;
+                float renderedHeight=Math.min(2f*room,
+                    (restHeight+(lensHeight-restHeight)*Math.min(1f,l))*(1-stretch*0.55f));
                 pill.set(middle-half-ox,cy-renderedHeight/2,middle+half-ox,cy+renderedHeight/2);
                 moving|=left.moving()||right.moving();
             }else pill.setEmpty();
