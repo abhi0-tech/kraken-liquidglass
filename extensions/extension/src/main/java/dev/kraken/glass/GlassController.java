@@ -902,7 +902,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             pillNode=new RenderNode("KrakenMovingLens"),glyphs=new RenderNode("KrakenGlyphs");
         private final RuntimeShader baseShader=new RuntimeShader(GlassShader.BAR_LAYER),
             pillShader=new RuntimeShader(GlassShader.PILL_LAYER),glowShader=new RuntimeShader(GlassShader.GLOW);
-        private boolean warpGlyphs,hasPill,rebuild;
+        private boolean hasPill,rebuild;
         private float entryOffset;
         private long entryStart;
         void beginEntry(){
@@ -972,8 +972,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             // release, like ColorOS / iOS liquid glass. Spring constants
             // adapted from Glisse's segment lens (REST/DRAG), loosened
             // for the bouncier reference feel.
-            if(liftTarget>0.5f)lift.step(liftTarget,900f,36f,dt);
-            else lift.step(liftTarget,450f,26f,dt);
+            if(liftTarget>0.5f)lift.step(liftTarget,700f,38f,dt);
+            else lift.step(liftTarget,380f,28f,dt);
             float l=Math.max(0,Math.min(1.18f,lift.value));
             boolean moving=c.pressed||c.dragging||lift.moving()||(!save&&c.selectionPulse>0&&elapsed>=0&&elapsed<410);
             View selected=c.selectedTab();
@@ -1016,11 +1016,11 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 // rapid retargets.
                 centerTarget=center;
                 if(save)left.snap(center);
-                else if(c.dragging)left.step(center,1800f,72f,dt);
-                else left.step(center,1100f,42f,dt);
+                else if(c.dragging)left.step(center,2200f,84f,dt);
+                else left.step(center,850f,40f,dt);
                 // Velocity stretch: fast movement elongates the lens
                 // along travel and squashes it across, then it relaxes.
-                float stretch=Math.min(0.16f,Math.abs(left.velocity)/Math.max(1f,c.bounds.width()*2.2f))*Math.min(1f,l+0.35f);
+                float stretch=Math.min(0.10f,Math.abs(left.velocity)/Math.max(1f,c.bounds.width()*2.2f))*Math.min(1f,l+0.35f);
                 float targetHalf=halfRest*(1+0.48f*l)*(1+stretch);
                 if(save)right.snap(targetHalf);else right.step(targetHalf,800f,38f,dt);
                 float middle=left.value,half=Math.max(1f,right.value);
@@ -1029,13 +1029,18 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 half=Math.min(half,(activeMax-activeMin)/2f);
                 // At rest, center on the tab. During lift the end lenses can shift
                 // a little inward so a genuinely enlarged lens fits on the screen.
-                // Remap the resting range continuously while the lens grows;
-                // clamping at the end would create a dead zone near Home/You.
+                // Remap the resting range continuously while the lens grows.
+                // Progress is NOT clamped: the spring overshoots past the
+                // end tabs (Home/Profile), and clamping froze the lens at
+                // the edge while the spring finished — the profile-tab
+                // jitter. Extrapolate, with only a soft screen-edge bound
+                // that still lets the lens overhang a little.
                 float restMin=minX+halfRest,restMax=maxX-halfRest;
                 float travel=Math.max(1f,restMax-restMin);
-                float progress=Math.max(0f,Math.min(1f,(middle-restMin)/travel));
+                float progress=(middle-restMin)/travel;
                 float visualMin=activeMin+half,visualMax=activeMax-half;
                 middle=visualMin+(visualMax-visualMin)*progress;
+                middle=Math.max(activeMin+half*0.45f,Math.min(activeMax-half*0.45f,middle));
                 float cy=capsule.centerY();
                 float room=Math.max(pillHeight*.5f,c.rootXY[1]+c.root.getHeight()-oy-cy);
                 float renderedHeight=Math.min(2f*room,pillHeight*(1+0.62f*l)*(1-stretch*0.55f));
@@ -1119,12 +1124,12 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             }
             if(!prepared||moved||moving||settled||configChanged||redrawIcons){
                 hasPill=!pill.isEmpty();
-                warpGlyphs=!save&&l>0.002f;
                 if(hasPill){
-                    // Evaluate the moving lens only over its small pixel bounds.
-                    // All coordinates inside this node are local, including its
-                    // source render nodes. Static bar optics are never reevaluated
-                    // recursively for each chromatic sample of the pill.
+                    // The lens refracts the navbar itself — backdrop, base
+                    // glass and its rim lighting — never the glyphs.
+                    // Sampling the glyphs into the lens while also drawing
+                    // them underneath produced bent duplicate icons at the
+                    // lens edge. Glyphs draw once, crisp, on top.
                     int px=(int)Math.floor(pill.left)-3,py=(int)Math.floor(pill.top)-3;
                     int pw=(int)Math.ceil(pill.right)-px+3,ph=(int)Math.ceil(pill.bottom)-py+3;
                     pillNode.setPosition(px,py,px+pw,py+ph);
@@ -1132,7 +1137,6 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                     try{
                         pc.translate(-px,-py);
                         pc.drawRenderNode(scene);pc.drawRenderNode(base);
-                        if(warpGlyphs)pc.drawRenderNode(glyphs);
                     }finally{pillNode.endRecording();}
                     pillShader.setFloatUniform("pill",pill.left-px,pill.top-py,pill.right-px,pill.bottom-py);
                     pillShader.setFloatUniform("dark",c.dark()?1f:0f);
@@ -1174,9 +1178,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 }
                 canvas.translate(getBounds().left,getBounds().top+entryOffset);
                 canvas.drawRenderNode(base);
-                if(warpGlyphs)canvas.drawRenderNode(glyphs);
                 if(hasPill)canvas.drawRenderNode(pillNode);
-                if(!warpGlyphs)canvas.drawRenderNode(glyphs);
+                canvas.drawRenderNode(glyphs);
             }catch(RuntimeException|LinkageError e){c.fail(e);}
             finally{canvas.restoreToCount(saved);}
         }

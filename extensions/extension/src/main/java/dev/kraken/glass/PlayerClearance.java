@@ -227,14 +227,14 @@ final class PlayerClearance {
             // from the root bottom to the capsule ceiling. The minimal
             // bar container carries its own bottom padding/progress area
             // below the visible bar, so reserving the full room left a
-            // ~115 px visible gap over the capsule while the default
-            // miniplayer sits ~65 px above it. Trim 24 dp, with no floor
-            // at baseMini: Morphe reads the capsule room we publish
-            // through the bottom-UI hook as its native room, so flooring
-            // at baseMini cancelled the trim entirely.
+            // ~115 px (~44 dp) visible gap over the capsule. Trim 40 dp
+            // so the visible bar floats only ~4 dp above the capsule,
+            // with no floor at baseMini: Morphe reads the capsule room
+            // we publish through the bottom-UI hook as its native room,
+            // so flooring at baseMini cancelled the trim entirely.
             root.getLocationInWindow(xy);
             int roomFromBottom=Math.max(0,(int)Math.ceil(xy[1]+root.getHeight()-ceiling));
-            int target=Math.max(0,roomFromBottom-Math.round(24*density));
+            int target=Math.max(0,roomFromBottom-Math.round(40*density));
             if(current!=target){
                 Log.i("KrakenGlass","Miniplayer clearance bottomUiHeight "+current+" -> "+target+" base="+baseMini+" extra="+extra);
                 miniSetHeight.invoke(null,target);
