@@ -105,6 +105,7 @@ final class PlayerClearance {
             if(!footerLog.toString().equals(lastFooterLog)){
                 lastFooterLog=footerLog.toString();Log.i("KrakenGlass",lastFooterLog);
             }
+            if(cachedFooters.isEmpty())logFooterCandidates(fragment.getRootView(),bar);
         }
         java.util.HashSet<View> active=new java.util.HashSet<>();
         // Stack order above the capsule: seekbar line at the video's bottom
@@ -219,17 +220,50 @@ final class PlayerClearance {
             float density=v.getResources().getDisplayMetrics().density;
             if(v!=bar&&v!=progress&&!contains(v,bar)&&!contains(bar,v)
                     &&!"bottom_bar_container".equals(name)&&!"pivot_bar".equals(name)
-                    &&v.getWidth()>=root.getWidth()*0.7f
-                    &&v.getHeight()>72*density&&v.getHeight()<=root.getHeight()*0.35f){
+                    &&v.getWidth()>=root.getWidth()*0.5f
+                    &&v.getHeight()>48*density&&v.getHeight()<=root.getHeight()*0.40f){
                 int[] pos=new int[2];v.getLocationInWindow(pos);
                 int[] rootPos=new int[2];root.getLocationInWindow(rootPos);
                 int bottom=pos[1]+v.getHeight()-rootPos[1];
-                if(bottom>=root.getHeight()*0.80f&&bottom<root.getHeight()-8*density)out.add(v);
+                if(bottom>=root.getHeight()*0.75f&&bottom<=root.getHeight())out.add(v);
             }
         }catch(RuntimeException ignored){}
         if(v instanceof ViewGroup){
             ViewGroup g=(ViewGroup)v;
             for(int i=0;i<g.getChildCount();i++)collectFooters(g.getChildAt(i),bar,progress,depth+1,budget,out);
+        }
+    }
+    private static String lastFooterCandidateLog="";
+    private static void logFooterCandidates(View root,View bar){
+        StringBuilder out=new StringBuilder();
+        collectFooterCandidates(root,bar,0,new int[]{2000},out);
+        String line=out.toString();
+        if(!line.equals(lastFooterCandidateLog)){
+            lastFooterCandidateLog=line;
+            Log.i("KrakenGlass","Shorts footer candidates:"+line);
+        }
+    }
+    private static void collectFooterCandidates(View v,View bar,int depth,int[] budget,StringBuilder out){
+        if(v==null||depth>16||budget[0]--<=0||out.length()>900)return;
+        try{
+            View root=v.getRootView();
+            float density=v.getResources().getDisplayMetrics().density;
+            if(v.getVisibility()==View.VISIBLE&&v!=bar
+                    &&v.getWidth()>=root.getWidth()*0.4f
+                    &&v.getHeight()>24*density&&v.getHeight()<=root.getHeight()*0.5f){
+                int[] pos=new int[2];v.getLocationInWindow(pos);
+                int[] rootPos=new int[2];root.getLocationInWindow(rootPos);
+                int bottom=pos[1]+v.getHeight()-rootPos[1];
+                if(bottom>=root.getHeight()*0.75f)
+                    out.append(" [").append(v.getClass().getSimpleName())
+                       .append(" id=").append(idName(v))
+                       .append(" ").append(v.getWidth()).append("x").append(v.getHeight())
+                       .append(" bottom=").append(bottom).append("]");
+            }
+        }catch(RuntimeException ignored){}
+        if(v instanceof ViewGroup){
+            ViewGroup g=(ViewGroup)v;
+            for(int i=0;i<g.getChildCount();i++)collectFooterCandidates(g.getChildAt(i),bar,depth+1,budget,out);
         }
     }
     private static String lastCandidateLog="";
