@@ -124,7 +124,9 @@ final class PlayerClearance {
             // Undo the fragment shift already applied, if any.
             float[] fragmentState=lifted.get(fragment);
             if(fragmentState!=null)bottomAtRest+=fragmentState[0]-fragmentState[1];
-            fragmentLift=Math.min(Math.max(0f,bottomAtRest-ceiling),42*density);
+            // Cap the fragment shift so the Shorts top header stays below
+            // the status bar; the seekbar takes the remaining lift itself.
+            fragmentLift=Math.min(Math.max(0f,bottomAtRest-ceiling),24*density);
         }
         if(fragmentLift>0.75f){
             float[] state=lifted.get(fragment);
