@@ -83,13 +83,26 @@ final class PlayerClearance {
             View progress=findSeekbar(fragment.getRootView(),0,new int[]{2000});
             if(progress==null)progress=findSeekbarFallback(fragment.getRootView(),bar,0,new int[]{2000});
             cachedProgress=new WeakReference<>(progress);
-            if(progress!=null)Log.i("KrakenGlass","Shorts seekbar "+progress.getClass().getSimpleName()
-                +" id="+idName(progress)+" "+progress.getWidth()+"x"+progress.getHeight());
-            else logSeekbarCandidates(fragment.getRootView());
+            if(progress!=null){
+                String line="Shorts seekbar "+progress.getClass().getSimpleName()
+                    +" id="+idName(progress)+" "+progress.getWidth()+"x"+progress.getHeight();
+                if(!line.equals(lastSeekbarLog)){lastSeekbarLog=line;Log.i("KrakenGlass",line);}
+            }else logSeekbarCandidates(fragment.getRootView());
+            StringBuilder footerLog=new StringBuilder("Shorts footers:");
+            for(View footer:cachedFooters)footerLog.append(" [").append(footer.getClass().getSimpleName())
+                .append(" id=").append(idName(footer)).append(" ")
+                .append(footer.getWidth()).append("x").append(footer.getHeight()).append("]");
+            if(!footerLog.toString().equals(lastFooterLog)){
+                lastFooterLog=footerLog.toString();Log.i("KrakenGlass",lastFooterLog);
+            }
         }
         java.util.HashSet<View> active=new java.util.HashSet<>();
+        // Stack order above the capsule: seekbar line at the video's bottom
+        // edge, footer (channel/title/audio) above the seekbar. Lifting
+        // both to the same ceiling overlapped them.
+        float footerCeiling=ceiling-28*density;
         for(View footer:cachedFooters){
-            if(footer.isAttachedToWindow()&&footer.isShown()&&liftAbove(footer,ceiling,120*density))active.add(footer);
+            if(footer.isAttachedToWindow()&&footer.isShown()&&liftAbove(footer,footerCeiling,160*density))active.add(footer);
         }
         View progress=cachedProgress.get();
         if(progress!=null&&progress.isAttachedToWindow()&&progress.isShown()
@@ -182,6 +195,8 @@ final class PlayerClearance {
         return best;
     }
     private static String lastCandidateLog="";
+    private static String lastSeekbarLog="";
+    private static String lastFooterLog="";
     /** One diagnostic line naming thin full-width views in the bottom strip. */
     private static void logSeekbarCandidates(View root){
         StringBuilder out=new StringBuilder();
