@@ -77,12 +77,14 @@ final class PlayerClearance {
                 if(!nested)outermost.add(v);
             }
             cachedFooters=outermost;
-            // The seekbar id varies; find the thin full-width progress/seek
-            // view anchored at the fragment bottom instead of trusting one id.
-            View progress=findSeekbar(fragment,0,new int[]{600});
+            // The seekbar id varies and it may live outside the Shorts
+            // fragment (activity-level overlay), so search the whole root
+            // for a thin full-width progress/seek view at the bottom.
+            View progress=findSeekbar(fragment.getRootView(),0,new int[]{2000});
             cachedProgress=new WeakReference<>(progress);
             if(progress!=null)Log.i("KrakenGlass","Shorts seekbar "+progress.getClass().getSimpleName()
-                +" "+progress.getWidth()+"x"+progress.getHeight());
+                +" id="+idName(progress)+" "+progress.getWidth()+"x"+progress.getHeight());
+            else logSeekbarCandidates(fragment.getRootView());
         }
         java.util.HashSet<View> active=new java.util.HashSet<>();
         for(View footer:cachedFooters){
@@ -114,21 +116,26 @@ final class PlayerClearance {
         if(v!=null&&state!=null&&Math.abs(v.getTranslationY()-state[1])<0.75f)
             v.setTranslationY(state[0]);
     }
+    private static String idName(View v){
+        try{return v.getId()>0?v.getResources().getResourceEntryName(v.getId()):"none";}
+        catch(RuntimeException e){return "?";}
+    }
     private static View findSeekbar(View v,int depth,int[] budget){
-        if(v==null||depth>12||budget[0]--<=0||!v.isShown())return null;
+        if(v==null||depth>16||budget[0]--<=0||v.getVisibility()!=View.VISIBLE)return null;
         View best=null;
         try{
-            if(v.getId()>0){
-                String name=v.getResources().getResourceEntryName(v.getId()).toLowerCase(java.util.Locale.ROOT);
-                View root=v.getRootView();
-                if((name.contains("progress")||name.contains("seek"))
-                        &&v.getWidth()>=root.getWidth()*0.8f
-                        &&v.getHeight()>0&&v.getHeight()<=48*v.getResources().getDisplayMetrics().density){
-                    int[] pos=new int[2];v.getLocationInWindow(pos);
-                    int[] rootPos=new int[2];root.getLocationInWindow(rootPos);
-                    // Anchored in the bottom strip, where the capsule sits.
-                    if(pos[1]+v.getHeight()>=rootPos[1]+root.getHeight()*0.85f)best=v;
-                }
+            String name=idName(v).toLowerCase(java.util.Locale.ROOT);
+            String cls=v.getClass().getSimpleName().toLowerCase(java.util.Locale.ROOT);
+            View root=v.getRootView();
+            float density=v.getResources().getDisplayMetrics().density;
+            if((name.contains("progress")||name.contains("seek")
+                    ||cls.contains("seekbar")||cls.contains("progressbar"))
+                    &&v.getWidth()>=root.getWidth()*0.7f
+                    &&v.getHeight()>0&&v.getHeight()<=72*density){
+                int[] pos=new int[2];v.getLocationInWindow(pos);
+                int[] rootPos=new int[2];root.getLocationInWindow(rootPos);
+                // Anchored in the bottom strip, where the capsule sits.
+                if(pos[1]+v.getHeight()>=rootPos[1]+root.getHeight()*0.80f)best=v;
             }
         }catch(RuntimeException ignored){}
         if(v instanceof ViewGroup){
@@ -139,6 +146,38 @@ final class PlayerClearance {
             }
         }
         return best;
+    }
+    private static String lastCandidateLog="";
+    /** One diagnostic line naming thin full-width views in the bottom strip. */
+    private static void logSeekbarCandidates(View root){
+        StringBuilder out=new StringBuilder();
+        collectCandidates(root,0,new int[]{2000},out);
+        String line=out.toString();
+        if(!line.equals(lastCandidateLog)){
+            lastCandidateLog=line;
+            Log.i("KrakenGlass","Shorts seekbar not found; bottom candidates:"+line);
+        }
+    }
+    private static void collectCandidates(View v,int depth,int[] budget,StringBuilder out){
+        if(v==null||depth>16||budget[0]--<=0||out.length()>600)return;
+        try{
+            View root=v.getRootView();
+            float density=v.getResources().getDisplayMetrics().density;
+            if(v.getVisibility()==View.VISIBLE&&v.getWidth()>=root.getWidth()*0.7f
+                    &&v.getHeight()>0&&v.getHeight()<=72*density){
+                int[] pos=new int[2];v.getLocationInWindow(pos);
+                int[] rootPos=new int[2];root.getLocationInWindow(rootPos);
+                if(pos[1]+v.getHeight()>=rootPos[1]+root.getHeight()*0.85f)
+                    out.append(" [").append(v.getClass().getSimpleName())
+                       .append(" id=").append(idName(v))
+                       .append(" ").append(v.getWidth()).append("x").append(v.getHeight())
+                       .append(" bottom=").append(pos[1]+v.getHeight()-rootPos[1]).append("]");
+            }
+        }catch(RuntimeException ignored){}
+        if(v instanceof ViewGroup){
+            ViewGroup g=(ViewGroup)v;
+            for(int i=0;i<g.getChildCount();i++)collectCandidates(g.getChildAt(i),depth+1,budget,out);
+        }
     }
     private static View findLargest(View root,int id){
         if(root==null||!root.isShown()||root.getAlpha()==0)return null;
