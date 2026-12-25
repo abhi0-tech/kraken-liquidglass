@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-25T23:24:50",
-  "description": "## Kraken Liquid Glass v0.4.57\n\nAutomated compiled patch bundle for Morphe Manager. Android 13+, YouTube 21.35.448. Device testing remains required.",
-  "download_url": "https://github.com/abhi0-tech/kraken-liquidglass/releases/download/v0.4.57/patches-0.4.57.mpp",
+  "created_at": "2026-12-25T23:50:42",
+  "description": "## Kraken Liquid Glass v0.4.60\n\nAutomated compiled patch bundle for Morphe Manager. Android 13+, YouTube 21.35.448. Device testing remains required.",
+  "download_url": "https://github.com/abhi0-tech/kraken-liquidglass/releases/download/v0.4.60/patches-0.4.60.mpp",
   "signature_download_url": "",
-  "version": "0.4.57"
+  "version": "0.4.60"
 }
