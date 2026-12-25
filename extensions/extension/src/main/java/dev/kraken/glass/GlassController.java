@@ -1159,6 +1159,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                         pc.drawRenderNode(scene);pc.drawRenderNode(base);
                     }finally{pillNode.endRecording();}
                     pillShader.setFloatUniform("pill",pill.left-px,pill.top-py,pill.right-px,pill.bottom-py);
+                    pillShader.setFloatUniform("bounds",capsule.left-px,capsule.top-py,capsule.right-px,capsule.bottom-py);
+                    pillShader.setFloatUniform("tintAmount",KrakenSettings.navbarTint()/100f);
                     pillShader.setFloatUniform("dark",c.dark()?1f:0f);
                     pillShader.setFloatUniform("lift",l);pillShader.setFloatUniform("pad",0f);
                     pillShader.setFloatUniform("frost",save?1f:0f);
