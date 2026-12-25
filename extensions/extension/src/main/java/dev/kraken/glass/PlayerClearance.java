@@ -48,10 +48,10 @@ final class PlayerClearance {
     }
     void apply(View root,View bar,RectF glass,float density,float liftedTop){
         if(root==null)return;
-        if(isShorts(root,bar))applyShorts(glass.top-5*density,density);else restoreShorts();
+        if(isShorts(root,bar))applyShorts(glass.top-5*density,density,bar);else restoreShorts();
         applyMini(root,glass.top-8*density,density);
     }
-    private void applyShorts(float ceiling,float density){
+    private void applyShorts(float ceiling,float density,View bar){
         View fragment=shortsRoot.get();if(fragment==null)return;
         long now=android.os.SystemClock.uptimeMillis();
         // Never resize the Shorts viewport. Changing its bottom margin (or
@@ -81,6 +81,7 @@ final class PlayerClearance {
             // fragment (activity-level overlay), so search the whole root
             // for a thin full-width progress/seek view at the bottom.
             View progress=findSeekbar(fragment.getRootView(),0,new int[]{2000});
+            if(progress==null)progress=findSeekbarFallback(fragment.getRootView(),bar,0,new int[]{2000});
             cachedProgress=new WeakReference<>(progress);
             if(progress!=null)Log.i("KrakenGlass","Shorts seekbar "+progress.getClass().getSimpleName()
                 +" id="+idName(progress)+" "+progress.getWidth()+"x"+progress.getHeight());
@@ -143,6 +144,39 @@ final class PlayerClearance {
             for(int i=0;i<g.getChildCount();i++){
                 View candidate=findSeekbar(g.getChildAt(i),depth+1,budget);
                 if(candidate!=null&&(best==null||candidate.getWidth()>best.getWidth()))best=candidate;
+            }
+        }
+        return best;
+    }
+    /**
+     * The Shorts seekbar is an obfuscated custom view with no id (logged as
+     * class "jla", full width, ~51dp tall, bottom just above the screen
+     * bottom). Fall back to the thin full-width bottom-strip view that is
+     * neither the navbar nor its container and does not sit flush with the
+     * screen bottom.
+     */
+    private static View findSeekbarFallback(View v,View bar,int depth,int[] budget){
+        if(v==null||depth>16||budget[0]--<=0||v.getVisibility()!=View.VISIBLE)return null;
+        View best=null;
+        try{
+            String name=idName(v);
+            View root=v.getRootView();
+            float density=v.getResources().getDisplayMetrics().density;
+            if(v!=bar&&!contains(v,bar)&&!contains(bar,v)
+                    &&!"bottom_bar_container".equals(name)&&!"pivot_bar".equals(name)
+                    &&v.getWidth()>=root.getWidth()*0.9f
+                    &&v.getHeight()>=16*density&&v.getHeight()<=72*density){
+                int[] pos=new int[2];v.getLocationInWindow(pos);
+                int[] rootPos=new int[2];root.getLocationInWindow(rootPos);
+                int bottom=pos[1]+v.getHeight()-rootPos[1];
+                if(bottom>=root.getHeight()*0.85f&&bottom<root.getHeight()-8*density)best=v;
+            }
+        }catch(RuntimeException ignored){}
+        if(v instanceof ViewGroup){
+            ViewGroup g=(ViewGroup)v;
+            for(int i=0;i<g.getChildCount();i++){
+                View candidate=findSeekbarFallback(g.getChildAt(i),bar,depth+1,budget);
+                if(candidate!=null&&(best==null||candidate.getHeight()<best.getHeight()))best=candidate;
             }
         }
         return best;
