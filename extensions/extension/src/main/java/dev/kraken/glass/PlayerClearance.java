@@ -108,6 +108,33 @@ final class PlayerClearance {
             if(cachedFooters.isEmpty())logFooterCandidates(fragment.getRootView(),bar);
         }
         java.util.HashSet<View> active=new java.util.HashSet<>();
+        // The footer (channel/title/audio) is Litho-drawn inside the
+        // full-screen Shorts view, not separate views, so it cannot be
+        // lifted alone. Shift the whole Shorts fragment up by most of the
+        // seekbar lift instead: footer, video and seekbar move as one
+        // stack, no remeasure, no surface recreation. The seekbar takes
+        // any remaining lift itself.
+        View seekbar=cachedProgress.get();
+        float fragmentLift=0;
+        if(seekbar!=null&&seekbar.isAttachedToWindow()){
+            float[] state=lifted.get(seekbar);
+            float base=state==null?seekbar.getTranslationY():state[0];
+            seekbar.getLocationInWindow(xy);
+            float bottomAtRest=xy[1]+seekbar.getHeight()-seekbar.getTranslationY()+base;
+            // Undo the fragment shift already applied, if any.
+            float[] fragmentState=lifted.get(fragment);
+            if(fragmentState!=null)bottomAtRest+=fragmentState[0]-fragmentState[1];
+            fragmentLift=Math.min(Math.max(0f,bottomAtRest-ceiling),42*density);
+        }
+        if(fragmentLift>0.75f){
+            float[] state=lifted.get(fragment);
+            float base=state==null?fragment.getTranslationY():state[0];
+            if(state!=null&&Math.abs(fragment.getTranslationY()-state[1])>0.75f)base=fragment.getTranslationY();
+            float next=base-fragmentLift;
+            if(Math.abs(next-fragment.getTranslationY())>0.75f)fragment.setTranslationY(next);
+            lifted.put(fragment,new float[]{base,next});
+            active.add(fragment);
+        }
         // Stack order above the capsule: seekbar line at the video's bottom
         // edge, footer (channel/title/audio) above the seekbar. Lifting
         // both to the same ceiling overlapped them.
