@@ -5,7 +5,7 @@ bottom navigation bar with a floating liquid-glass capsule — real backdrop ref
 an elastic selection lens you can drag across tabs, and matching glass menus and
 bottom sheets. Not affiliated with the Morphe project.
 
-Current release: **v0.4.47**
+Current release: **v0.4.48**
 
 <p align="center">
   <a href="https://morphe.software/add-source?github=abhi0-tech/kraken-liquidglass&amp;name=Kraken%20Liquid%20Glass">

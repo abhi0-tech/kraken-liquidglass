@@ -33,6 +33,9 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
     private static final String KEY="kraken_liquid_glass_settings";
     private static SharedPreferences prefs;
     private static boolean registered;
+    private static boolean autoBackupDone;
+    private static final String BACKUP_NAME="kraken-config.json";
+    private static final String BACKUP_PATH="Download/KrakenLiquidGlass";
     static void init(Context context) {
         Context app=context.getApplicationContext();
         if (prefs==null) {
@@ -47,6 +50,16 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
                 edit.apply();
             }
 
+        }
+        if (!autoBackupDone) {
+            autoBackupDone=true;
+            // Kraken settings live in their own preferences file, so
+            // Morphe's backup/restore does not include them. Optional
+            // auto-backup keeps one fresh copy in Download/KrakenLiquidGlass,
+            // replacing the previous file on every app start.
+            if (autoBackup()) new Thread(()->{
+                try{writeBackup(app);}catch(Exception e){android.util.Log.w("KrakenGlass","Auto-backup failed",e);}
+            },"KrakenAutoBackup").start();
         }
         if (!registered && app instanceof Application) {
             ((Application)app).registerActivityLifecycleCallbacks(new KrakenSettings());
@@ -69,8 +82,93 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
     static int menuOpacity(){return number("menu_opacity",30);}
     static int menuStrength(){return number("menu_strength",100);}
     static boolean glow() { return bool("glow",true); }
+    static boolean iconLabels() { return bool("icon_labels",true); }
+    static int iconSpacing() { return Math.max(70,Math.min(110,number("icon_spacing",100))); }
+    static boolean autoBackup() { return bool("auto_backup",false); }
     private static boolean bool(String key,boolean fallback){return prefs==null?fallback:prefs.getBoolean(key,fallback);}
     private static int number(String key,int fallback){return prefs==null?fallback:prefs.getInt(key,fallback);}
+
+    /** Serialize every Kraken setting (with types) to JSON. */
+    private static String backupJson() throws Exception {
+        org.json.JSONObject root=new org.json.JSONObject();
+        root.put("kraken_liquid_glass_backup",1);
+        org.json.JSONObject values=new org.json.JSONObject();
+        for(java.util.Map.Entry<String,?> e:prefs.getAll().entrySet()){
+            Object v=e.getValue();
+            org.json.JSONObject item=new org.json.JSONObject();
+            if(v instanceof Boolean){item.put("t","b");item.put("v",v);}
+            else if(v instanceof Integer){item.put("t","i");item.put("v",v);}
+            else if(v instanceof Long){item.put("t","l");item.put("v",v);}
+            else if(v instanceof Float){item.put("t","f");item.put("v",((Float)v).doubleValue());}
+            else {item.put("t","s");item.put("v",String.valueOf(v));}
+            values.put(e.getKey(),item);
+        }
+        root.put("values",values);
+        return root.toString(2);
+    }
+    private static android.net.Uri findBackup(Context context){
+        android.content.ContentResolver resolver=context.getContentResolver();
+        try(android.database.Cursor c=resolver.query(
+                android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                new String[]{android.provider.MediaStore.Downloads._ID},
+                android.provider.MediaStore.Downloads.DISPLAY_NAME+"=? AND "
+                    +android.provider.MediaStore.Downloads.RELATIVE_PATH+" LIKE ?",
+                new String[]{BACKUP_NAME,BACKUP_PATH+"%"},
+                android.provider.MediaStore.Downloads.DATE_MODIFIED+" DESC")){
+            if(c!=null&&c.moveToFirst())return android.content.ContentUris.withAppendedId(
+                android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,c.getLong(0));
+        }catch(RuntimeException ignored){}
+        return null;
+    }
+    /** Write the single backup file, deleting any older copy first. */
+    private static void writeBackup(Context context) throws Exception {
+        android.content.ContentResolver resolver=context.getContentResolver();
+        android.net.Uri old=findBackup(context);
+        if(old!=null)try{resolver.delete(old,null,null);}catch(RuntimeException ignored){}
+        android.content.ContentValues values=new android.content.ContentValues();
+        values.put(android.provider.MediaStore.Downloads.DISPLAY_NAME,BACKUP_NAME);
+        values.put(android.provider.MediaStore.Downloads.MIME_TYPE,"application/json");
+        values.put(android.provider.MediaStore.Downloads.RELATIVE_PATH,BACKUP_PATH);
+        values.put(android.provider.MediaStore.Downloads.IS_PENDING,1);
+        android.net.Uri uri=resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,values);
+        if(uri==null)throw new java.io.IOException("Could not create backup file");
+        try(java.io.OutputStream out=resolver.openOutputStream(uri)){
+            if(out==null)throw new java.io.IOException("Could not open backup file");
+            out.write(backupJson().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        values.clear();values.put(android.provider.MediaStore.Downloads.IS_PENDING,0);
+        resolver.update(uri,values,null,null);
+    }
+    private static void restoreBackup(Context context) throws Exception {
+        android.net.Uri uri=findBackup(context);
+        if(uri==null)throw new java.io.FileNotFoundException("No backup in "+BACKUP_PATH);
+        StringBuilder text=new StringBuilder();
+        try(java.io.InputStream in=context.getContentResolver().openInputStream(uri);
+            java.io.BufferedReader reader=new java.io.BufferedReader(
+                new java.io.InputStreamReader(in,java.nio.charset.StandardCharsets.UTF_8))){
+            String line;while((line=reader.readLine())!=null)text.append(line).append('\n');
+        }
+        org.json.JSONObject root=new org.json.JSONObject(text.toString());
+        if(root.optInt("kraken_liquid_glass_backup",0)!=1)
+            throw new org.json.JSONException("Not a Kraken backup");
+        org.json.JSONObject values=root.getJSONObject("values");
+        SharedPreferences.Editor edit=prefs.edit().clear();
+        java.util.Iterator<String> keys=values.keys();
+        while(keys.hasNext()){
+            String key=keys.next();org.json.JSONObject item=values.getJSONObject(key);
+            switch(item.optString("t")){
+                case "b":edit.putBoolean(key,item.getBoolean("v"));break;
+                case "i":edit.putInt(key,item.getInt("v"));break;
+                case "l":edit.putLong(key,item.getLong("v"));break;
+                case "f":edit.putFloat(key,(float)item.getDouble("v"));break;
+                default:edit.putString(key,item.optString("v"));break;
+            }
+        }
+        edit.apply();requireRestart();changed();
+    }
+    private static void toast(Activity a,String message){
+        a.runOnUiThread(()->android.widget.Toast.makeText(a,message,android.widget.Toast.LENGTH_LONG).show());
+    }
     // Morphe handles both toolbar Up and system Back using this shared flag.
     private static java.lang.reflect.Method restartFlag;
     private static void requireRestart(){
@@ -232,50 +330,104 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
     private static void populate(PreferenceScreen page,Context context){
         if(!(context instanceof Activity))return;Activity a=(Activity)context;
         page.removeAll();
-        SwitchPreference master=toggle(page,a,"Enable Liquid Glass","enabled",false);
-        master.setSummary("Apply the Kraken appearance to YouTube");
-        PreferenceScreen navigation=subpage(page,a,"navigation","Navigation bar","Size, position and swipe gestures");
-        PreferenceCategory layout=category(navigation,a,"Shape and position");
-        slider(layout,a,"Navigation size","%",75,100,"size",88);
-        slider(layout,a,"Bar width","%",80,100,"width",92);
-        slider(layout,a,"Bottom clearance"," dp",0,40,"gap",10);
-        slider(layout,a,"Corner roundness","%",30,100,"rounding",100);
-        PreferenceCategory gesture=category(navigation,a,"Interaction");
-        toggle(gesture,a,"Slide to change tabs","slide",true).setSummary("Drag the active lens across tabs");
-        PreferenceScreen optics=subpage(page,a,"optics","Navbar glass","Refraction, color split and icon readability");
-        PreferenceCategory lens=category(optics,a,"Lens");
+        SwitchPreference master=toggle(page,a,"Liquid Glass","enabled",false);
+        master.setSummary("Turn the Kraken glass navbar and menus on or off");
+
+        PreferenceScreen navigation=subpage(page,a,"navigation","Navigation bar",
+            "Bar size, icon spacing, labels and gestures");
+        PreferenceCategory shape=category(navigation,a,"Bar shape");
+        slider(shape,a,"Bar height","%",75,100,"size",88);
+        slider(shape,a,"Bar width","%",80,100,"width",92);
+        slider(shape,a,"Distance from bottom"," dp",0,40,"gap",10);
+        slider(shape,a,"Corner roundness","%",30,100,"rounding",100);
+        PreferenceCategory icons=category(navigation,a,"Icons");
+        slider(icons,a,"Icon spacing","%",70,110,"icon_spacing",100);
+        toggle(icons,a,"Show icon labels","icon_labels",true)
+            .setSummary("Home, Shorts, Subscriptions and other names under the icons");
+        PreferenceCategory gesture=category(navigation,a,"Gestures");
+        toggle(gesture,a,"Slide to change tabs","slide",true)
+            .setSummary("Hold and drag the enlarged pill across tabs");
+
+        PreferenceScreen optics=subpage(page,a,"optics","Glass effect",
+            "Refraction, rim light and icon readability");
+        PreferenceCategory lens=category(optics,a,"Pill and refraction");
         slider(lens,a,"Refraction strength","%",0,100,"strength",100);
-        toggle(lens,a,"Chromatic aberration","chromatic",true).setSummary("Separate colors at curved glass edges");
-        toggle(lens,a,"Icon contrast glow","glow",true).setSummary("Keep icons readable over bright content");
-        PreferenceCategory backdrop=category(optics,a,"Backdrop");
-        slider(backdrop,a,"Adaptive navbar tint","%",0,35,"navbar_tint",18);
-        SwitchPreference blur=toggle(backdrop,a,"Blur navbar backdrop","blur",false);
+        toggle(lens,a,"Colour split at edges","chromatic",true)
+            .setSummary("Rainbow fringe where the glass curves, like real liquid glass");
+        toggle(lens,a,"Icon contrast glow","glow",true)
+            .setSummary("Soft halo so icons stay readable over bright content");
+        PreferenceCategory backdrop=category(optics,a,"Behind the bar");
+        slider(backdrop,a,"Navbar tint","%",0,35,"navbar_tint",18);
+        SwitchPreference blur=toggle(backdrop,a,"Blur behind navbar","blur",false);
+        blur.setSummary("Frost the content showing through the bar");
         SliderPreference amount=slider(backdrop,a,"Blur amount"," px",1,20,"blur_amount",4);
-        PreferenceScreen menus=subpage(page,a,"menus","Menus and popups","Separate glass appearance for supported menus");
-        SwitchPreference panels=toggle(menus,a,"Enable glass menus","panels",true);
-        panels.setSummary("Video options, share sheets and supported dialogs");
+
+        PreferenceScreen menus=subpage(page,a,"menus","Menus and popups",
+            "Glass for video options, share sheets and dialogs");
+        SwitchPreference panels=toggle(menus,a,"Glass menus","panels",true);
+        panels.setSummary("Apply liquid glass to supported menus and sheets");
         PreferenceCategory menuOptics=category(menus,a,"Menu appearance");
         slider(menuOptics,a,"Menu blur"," px",0,32,"menu_blur_px",3);
-        slider(menuOptics,a,"Menu surface opacity","%",20,85,"menu_opacity",30);
+        slider(menuOptics,a,"Menu opacity","%",20,85,"menu_opacity",30);
         slider(menuOptics,a,"Menu refraction","%",0,100,"menu_strength",100);
+
+        PreferenceScreen backup=subpage(page,a,"backup","Backup and restore",
+            "Save or restore all Kraken settings");
+        Preference note=new Preference(a);note.setSelectable(false);
+        note.setTitle("Morphe backup does not include Kraken");
+        note.setSummary("Kraken settings are stored separately, so they are not part of "
+            +"Morphe's backup/restore. Use the options below instead. "
+            +"Backup file: Download/KrakenLiquidGlass/kraken-config.json");
+        backup.addPreference(note);
+        Preference backupNow=new Preference(a);backupNow.setIcon(new Mark(a,"backup"));
+        backupNow.setTitle("Back up now");
+        backupNow.setSummary("Save all Kraken settings to Download/KrakenLiquidGlass");
+        backupNow.setOnPreferenceClickListener(pref->{
+            new Thread(()->{
+                try{writeBackup(a);toast(a,"Kraken settings backed up");}
+                catch(Exception e){toast(a,"Backup failed: "+e.getMessage());}
+            },"KrakenBackup").start();
+            return true;
+        });backup.addPreference(backupNow);
+        Preference restore=new Preference(a);restore.setIcon(new Mark(a,"restore"));
+        restore.setTitle("Restore backup");
+        restore.setSummary("Replace current Kraken settings with the saved backup");
+        restore.setOnPreferenceClickListener(pref->{
+            new android.app.AlertDialog.Builder(a).setTitle("Restore Kraken settings?")
+                .setMessage("Your current Kraken settings will be replaced by the backup in Download/KrakenLiquidGlass.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Restore",(dialog,which)->
+                    new Thread(()->{
+                        try{restoreBackup(a);toast(a,"Kraken settings restored");a.runOnUiThread(()->populate(page,a));}
+                        catch(Exception e){toast(a,"Restore failed: "+e.getMessage());}
+                    },"KrakenRestore").start())
+                .show();
+            return true;
+        });backup.addPreference(restore);
+        toggle(backup,a,"Auto-backup on app start","auto_backup",false)
+            .setSummary("Every time YouTube starts, save a fresh backup and delete the older one");
+
         Runnable update=()->{navigation.setEnabled(enabled());optics.setEnabled(enabled());menus.setEnabled(enabled());amount.setEnabled(enabled()&&blur());menuOptics.setEnabled(enabled()&&panels());};
         master.setOnPreferenceChangeListener((p,v)->{set("enabled",(Boolean)v);update.run();return true;});
         blur.setOnPreferenceChangeListener((p,v)->{set("blur",(Boolean)v);update.run();return true;});
         panels.setOnPreferenceChangeListener((p,v)->{set("panels",(Boolean)v);update.run();return true;});
         update.run();
+
         PreferenceCategory maintenance=category(page,a,"Maintenance");
-        Preference reset=new Preference(a);reset.setIcon(new Mark(a,"reset"));reset.setTitle("Reset customizations");
-        reset.setSummary("Restore defaults without disabling Liquid Glass");
+        Preference reset=new Preference(a);reset.setIcon(new Mark(a,"reset"));reset.setTitle("Reset all settings");
+        reset.setSummary("Back to defaults, without turning Liquid Glass off");
         reset.setOnPreferenceClickListener(p->{
             new android.app.AlertDialog.Builder(a).setTitle("Reset Liquid Glass settings?").setMessage("Your custom sizes, effects and menu settings will return to their defaults.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Reset",(dialog,which)->{
-                    boolean on=enabled();prefs.edit().clear().putBoolean("enabled",on).apply();requireRestart();changed();populate(page,a);
+                    boolean on=enabled();boolean auto=autoBackup();
+                    prefs.edit().clear().putBoolean("enabled",on).putBoolean("auto_backup",auto).apply();
+                    requireRestart();changed();populate(page,a);
                 }).show();return true;
         });maintenance.addPreference(reset);
         PreferenceCategory about=category(page,a,"About");
-        Preference version=new Preference(a);version.setTitle("Version");version.setSummary("0.4.47");
+        Preference version=new Preference(a);version.setTitle("Version");version.setSummary("0.4.48");
         version.setIcon(new GlassIcon(a));version.setSelectable(false);about.addPreference(version);
         Preference github=new Preference(a);github.setTitle("GitHub");github.setIcon(new Mark(a,"link"));
+        github.setSummary("Source code and releases");
         github.setOnPreferenceClickListener(p->{
             try{a.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,
                 android.net.Uri.parse("https://github.com/abhi0-tech/kraken-liquidglass")));}
@@ -395,7 +547,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
             lens.setFloatUniform("chromatic",chromatic()?1f:0f);
             float bw=w*width()/100f,bh=54*u*size()/100f;
             float left=(w-bw)/2,top=h-bh-gap()*u,cell=bw/3;
-            float center=left+cell*(selected+.5f);
+            float center=left+bw/2+(cell*(selected+.5f)-bw/2)*iconSpacing()/100f;
             if(menu){
                 android.graphics.Matrix m=new android.graphics.Matrix();
                 m.setScale(w/scene.bitmap.getWidth(),h/scene.bitmap.getHeight());m.postTranslate(-w*.14f,-h*.1f);texture.setLocalMatrix(m);
@@ -434,10 +586,15 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
             }else{
                 if(glow())paint.setShadowLayer(2*u,0,0,dark?0xff000000:0xffffffff);
                 for(int i=0;i<3;i++){
-                    float x=left+cell*(i+.5f);
+                    float x=left+bw/2+(cell*(i+.5f)-bw/2)*iconSpacing()/100f;
                     paint.setStyle(i==Math.round(selected)?Paint.Style.FILL:Paint.Style.STROKE);paint.setStrokeWidth(1.6f*u);
-                    c.drawRoundRect(x-7*u,top+bh*.345f,x+7*u,top+bh*.655f,(i+1)*2.5f*u,(i+1)*2.5f*u,paint);
+                    float iconCy=iconLabels()?top+bh*.42f:top+bh*.5f;
+                    c.drawRoundRect(x-7*u,iconCy-7*u,x+7*u,iconCy+7*u,(i+1)*2.5f*u,(i+1)*2.5f*u,paint);
                     paint.setStyle(Paint.Style.FILL);
+                    if(iconLabels()){
+                        paint.setTextSize(8*u);paint.setTextAlign(Paint.Align.CENTER);
+                        c.drawText(new String[]{"Home","Shorts","Subs"}[i],x,top+bh*.86f,paint);
+                    }
                 }
             }
         }
@@ -481,6 +638,11 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
                 case "reset":c.drawArc(4,4,20,20,210,285,false,pen);c.drawLine(4,4,4,10,pen);c.drawLine(4,10,10,10,pen);break;
                 case "chromatic":c.drawCircle(9,12,6,pen);c.drawCircle(15,12,6,pen);break;
                 case "glow":c.drawCircle(12,12,5,pen);for(int i=0;i<8;i++){c.drawLine(12,2,12,4,pen);c.rotate(45,12,12);}break;
+                case "backup":c.drawRoundRect(4,3,20,21,3,3,pen);c.drawLine(12,8,12,15,pen);c.drawLine(8,12,12,16,pen);c.drawLine(16,12,12,16,pen);break;
+                case "restore":c.drawRoundRect(4,3,20,21,3,3,pen);c.drawLine(12,16,12,9,pen);c.drawLine(8,12,12,8,pen);c.drawLine(16,12,12,8,pen);break;
+                case "icon_labels":c.drawCircle(12,9,4,pen);c.drawLine(6,19,18,19,pen);break;
+                case "icon_spacing":c.drawCircle(5,12,2.4f,pen);c.drawCircle(19,12,2.4f,pen);c.drawLine(9,12,15,12,pen);break;
+                case "auto_backup":c.drawArc(4,4,20,20,210,285,false,pen);c.drawLine(4,4,4,10,pen);c.drawLine(4,10,10,10,pen);break;
                 case "blur":for(int i=5;i<=19;i+=7)for(int j=5;j<=19;j+=7)c.drawCircle(i,j,1,pen);break;
                 default:c.drawCircle(12,12,9,pen);c.drawArc(7,7,17,17,190,80,false,pen);
             }

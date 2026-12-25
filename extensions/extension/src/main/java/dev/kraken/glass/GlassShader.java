@@ -59,7 +59,7 @@ final class GlassShader {
         " half3 c;\n" +
         " if(frost>0.5) { c=adaptiveTint(scene.eval(p+float2(pad,pad)).rgb); c=rimLight(c,p,bounds,e,0.46); return half4(c*half(a),half(a)); }\n" +
         " c=adaptiveTint(optical(p,bounds,e,0.52,0.065));\n" +
-        " c=rimLight(c,p,bounds,e,0.50);\n" +
+        " c=rimLight(c,p,bounds,e,0.78);\n" +
         " return half4(c*half(a),half(a));\n" +
         "}\n" +
         "half3 underAt(float2 p) {\n" +
@@ -76,13 +76,13 @@ final class GlassShader {
         "   if(frost>0.5) { half3 fc=mix(underAt(p),mix(half3(0.85),half3(0.38),half(dark)),half(0.55)); fc=rimLight(fc,p,pill,pe,0.34); return half4(fc*half(pa),half(pa))+outColor*half(1.0-pa); }\n" +
         "   float2 n=normalAt(p,pill);\n" +
         "   float x=clamp(-pe.x/max(pe.y*(0.66+0.30*lift),1.0),0.0,1.0);\n" +
-        "   float profile=mix(1.0-sqrt(max(0.0,x*(2.0-x))),pow(1.0-x,2.1),0.45+0.25*lift); float bend=pe.y*(0.10+0.62*lift)*strengthScale*profile;\n" +
+        "   float profile=mix(1.0-sqrt(max(0.0,x*(2.0-x))),pow(1.0-x,1.8),0.35+0.25*lift); float bend=pe.y*(0.14+0.85*lift)*strengthScale*profile;\n" +
         "   float2 q=p-n*bend;\n" +
-        "   float2 delta=n*min(1.6,bend*(0.025+0.04*lift))*chromatic;\n" +
-        "   half3 pc=underAt(q); if(chromatic>0.5) pc=mix(pc,half3(underAt(q+delta).r,pc.g,underAt(q-delta).b),half(0.30));\n" +
+        "   float2 delta=n*min(2.2,bend*(0.03+0.05*lift))*chromatic;\n" +
+        "   half3 pc=underAt(q); if(chromatic>0.5) pc=mix(pc,half3(underAt(q+delta).r,pc.g,underAt(q-delta).b),half(0.36));\n" +
         "   pc=mix(pc,half3(1.0),half(0.030+0.015*lift+0.060*(1.0-dark))); pc=mix(pc,half3(0.015,0.015,0.02),half((1.0-min(lift*1.15,1.0))*dark*0.34));\n" +
-        "   pc=rimLight(pc,p,pill,pe,0.38+0.30*lift);\n" +
-        "   float ring=clamp(1.0-abs(pe.x+pe.y*0.105)/max(pe.y*0.12,1.0),0.0,1.0); float directional=abs(n.y)*0.65+0.35; pc=mix(pc,half3(0.96,0.97,1.0),half(ring*directional*(0.03+0.05*lift)));\n" +
+        "   pc=rimLight(pc,p,pill,pe,0.58+0.48*lift);\n" +
+        "   float ring=clamp(1.0-abs(pe.x+pe.y*0.105)/max(pe.y*0.12,1.0),0.0,1.0); float directional=abs(n.y)*0.65+0.35; pc=mix(pc,half3(0.96,0.97,1.0),half(ring*directional*(0.05+0.10*lift)));\n" +
         "   outColor=half4(pc*half(pa),half(pa))+outColor*half(1.0-pa);\n" +
         "  }\n" +
         " }\n" +
