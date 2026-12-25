@@ -964,18 +964,18 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             long elapsed=pulseElapsed;
             // Hold the lens aloft during selection, then ease it down once.
             // No oscillating pulse, overshoot, or bounce on release.
-            float release=Math.max(0f,Math.min(1f,(elapsed-170f)/240f));
-            float envelope=c.selectionPulse>0&&elapsed>=0&&elapsed<410?1f-release*release*(3f-2f*release):0f;
+            float release=Math.max(0f,Math.min(1f,(elapsed-140f)/260f));
+            float envelope=c.selectionPulse>0&&elapsed>=0&&elapsed<400?1f-release*release*(3f-2f*release):0f;
             float liftTarget=save?0f:(c.dragging||c.pressed?1f:envelope);
             // Flexible feedback: the lift is a spring, not an ease. It
             // overshoots a little on press and bounces past rest on
             // release, like ColorOS / iOS liquid glass. Spring constants
             // adapted from Glisse's segment lens (REST/DRAG), loosened
             // for the bouncier reference feel.
-            if(liftTarget>0.5f)lift.step(liftTarget,700f,38f,dt);
-            else lift.step(liftTarget,380f,28f,dt);
+            if(liftTarget>0.5f)lift.step(liftTarget,520f,42f,dt);
+            else lift.step(liftTarget,300f,30f,dt);
             float l=Math.max(0,Math.min(1.18f,lift.value));
-            boolean moving=c.pressed||c.dragging||lift.moving()||(!save&&c.selectionPulse>0&&elapsed>=0&&elapsed<410);
+            boolean moving=c.pressed||c.dragging||lift.moving()||(!save&&c.selectionPulse>0&&elapsed>=0&&elapsed<400);
             View selected=c.selectedTab();
             if(!Float.isNaN(c.dragWindowX)){
                 ViewGroup group=c.tabs();
@@ -1015,40 +1015,31 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 // before settling, carrying its velocity through
                 // rapid retargets.
                 if(save)left.snap(center);
-                else if(c.dragging)left.step(center,2200f,84f,dt);
-                else left.step(center,850f,40f,dt);
+                else if(c.dragging)left.step(center,1600f,72f,dt);
+                else left.step(center,650f,44f,dt);
                 // Velocity stretch: fast movement elongates the lens
                 // along travel and squashes it across, then it relaxes.
-                float stretch=Math.min(0.14f,Math.abs(left.velocity)/Math.max(1f,c.bounds.width()*2.2f))*Math.min(1f,l+0.35f);
-                // Reference lens: on lift the pill morphs into a near-
-                // circular lens about one tab wide, extending above and
-                // below the navbar, instead of a wide flat capsule.
-                float targetHalf=halfRest*(1+0.18f*l)*(1+stretch);
-                if(save)right.snap(targetHalf);else right.step(targetHalf,800f,38f,dt);
-                float middle=left.value,half=Math.max(1f,right.value);
-                float activeMin=Math.max(c.bounds.left+innerPadding-0.48f*c.bounds.height()*l,c.rootXY[0]+2*c.density);
-                float activeMax=Math.min(c.bounds.right-innerPadding+0.48f*c.bounds.height()*l,c.rootXY[0]+c.root.getWidth()-2*c.density);
-                half=Math.min(half,(activeMax-activeMin)/2f);
-                // At rest, center on the tab. During lift the end lenses can shift
-                // a little inward so a genuinely enlarged lens fits on the screen.
-                // Remap the resting range continuously while the lens grows.
-                // Progress is NOT clamped: the spring overshoots past the
-                // end tabs (Home/Profile), and clamping froze the lens at
-                // the edge while the spring finished — the profile-tab
-                // jitter. Extrapolate, with only a soft screen-edge bound
-                // that still lets the lens overhang a little.
-                float restMin=minX+halfRest,restMax=maxX-halfRest;
-                float travel=Math.max(1f,restMax-restMin);
-                float progress=(middle-restMin)/travel;
-                float visualMin=activeMin+half,visualMax=activeMax-half;
-                middle=visualMin+(visualMax-visualMin)*progress;
-                middle=Math.max(activeMin+half*0.45f,Math.min(activeMax-half*0.45f,middle));
+                float stretch=Math.min(0.07f,Math.abs(left.velocity)/Math.max(1f,c.bounds.width()*2.2f))*Math.min(1f,l+0.35f);
+                // Apple-style morph: the pill grows modestly and stays a
+                // capsule, centred exactly on its tab/icon at every lift
+                // value. Growth is smoothstepped so the first and last
+                // frames of the morph have no velocity pop. No end-tab
+                // remap: that shifted the Home/Profile lens off its icon
+                // as it enlarged.
+                float growth=Math.min(1f,l);growth=growth*growth*(3f-2f*growth);
+                float targetHalf=halfRest*(1+0.10f*growth)*(1+stretch);
+                if(save)right.snap(targetHalf);else right.step(targetHalf,520f,42f,dt);
+                float middle=left.value,half=Math.min(Math.max(1f,right.value),c.bounds.width()/2f);
+                // Screen-edge safety only, with generous overhang allowed;
+                // never recentres the lens away from the tab.
+                middle=Math.max(c.rootXY[0]+half*0.35f,
+                    Math.min(c.rootXY[0]+c.root.getWidth()-half*0.35f,middle));
                 float cy=capsule.centerY();
                 float room=Math.max(pillHeight*.5f,c.rootXY[1]+c.root.getHeight()-oy-cy);
                 float restHeight=pillHeight*0.95f;
-                float lensHeight=pillWidth*0.98f;
+                float lensHeight=Math.min(pillWidth*0.82f,pillHeight*1.38f);
                 float renderedHeight=Math.min(2f*room,
-                    (restHeight+(lensHeight-restHeight)*Math.min(1f,l))*(1-stretch*0.55f));
+                    (restHeight+(lensHeight-restHeight)*growth)*(1-stretch*0.35f));
                 pill.set(middle-half-ox,cy-renderedHeight/2,middle+half-ox,cy+renderedHeight/2);
                 moving|=left.moving()||right.moving();
             }else pill.setEmpty();
@@ -1070,10 +1061,12 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 Canvas sc=scene.beginRecording(w,h);
                 try{
                     sc.drawColor(c.shorts?0xff000000:c.dark()?0xff171719:0xffeeeeef);
-                    if(c.shorts){
-                        int saved=sc.save();sc.clipRect(0,0,w,Math.max(0f,c.bounds.top-oy-2*c.density));
-                        c.drawBehind(sc,c.bar,ox,oy,w,h);sc.restoreToCount(saved);
-                    }else c.drawBehind(sc,c.bar,ox,oy,w,h);
+                    // Shorts runs full-bleed behind the capsule; sample
+                    // its overlay UI there too instead of clipping the
+                    // scene at the capsule top (which left a flat black
+                    // band). The video surface itself is skipped by
+                    // drawSafeBackdrop, so the fill stays dark there.
+                    c.drawBehind(sc,c.bar,ox,oy,w,h);
                 }
                 finally{scene.endRecording();}
                 {
@@ -1192,12 +1185,6 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(c.modal||c.suspended||c.splashHeld||!prepared||!canvas.isHardwareAccelerated())return;
             int saved=canvas.save();
             try{
-                if(c.shorts&&c.root!=null){
-                    // Cover the native light-mode bottom inset, not the player or progress bar.
-                    android.graphics.Paint black=new android.graphics.Paint();black.setColor(0xff000000);
-                    float top=c.bounds.top-c.rootXY[1]-2*c.density;
-                    canvas.drawRect(0,Math.max(0,top),c.root.getWidth(),c.root.getHeight(),black);
-                }
                 canvas.translate(getBounds().left,getBounds().top+entryOffset);
                 canvas.drawRenderNode(base);
                 if(hasPill)canvas.drawRenderNode(pillNode);

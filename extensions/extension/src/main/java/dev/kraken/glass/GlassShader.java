@@ -59,7 +59,7 @@ final class GlassShader {
         " half3 c;\n" +
         " if(frost>0.5) { c=adaptiveTint(scene.eval(p+float2(pad,pad)).rgb); c=rimLight(c,p,bounds,e,0.46); return half4(c*half(a),half(a)); }\n" +
         " c=adaptiveTint(optical(p,bounds,e,0.52,0.065));\n" +
-        " c=rimLight(c,p,bounds,e,0.68);\n" +
+        " c=rimLight(c,p,bounds,e,0.50);\n" +
         " return half4(c*half(a),half(a));\n" +
         "}\n" +
         "half3 underAt(float2 p) {\n" +
@@ -76,13 +76,13 @@ final class GlassShader {
         "   if(frost>0.5) { half3 fc=mix(underAt(p),mix(half3(0.85),half3(0.38),half(dark)),half(0.55)); fc=rimLight(fc,p,pill,pe,0.34); return half4(fc*half(pa),half(pa))+outColor*half(1.0-pa); }\n" +
         "   float2 n=normalAt(p,pill);\n" +
         "   float x=clamp(-pe.x/max(pe.y*(0.66+0.30*lift),1.0),0.0,1.0);\n" +
-        "   float profile=mix(1.0-sqrt(max(0.0,x*(2.0-x))),pow(1.0-x,1.65),0.30+0.25*lift); float bend=pe.y*(0.15+0.88*lift)*strengthScale*profile;\n" +
+        "   float profile=mix(1.0-sqrt(max(0.0,x*(2.0-x))),pow(1.0-x,2.1),0.45+0.25*lift); float bend=pe.y*(0.10+0.62*lift)*strengthScale*profile;\n" +
         "   float2 q=p-n*bend;\n" +
-        "   float2 delta=n*min(3.2,bend*(0.035+0.06*lift))*chromatic;\n" +
-        "   half3 pc=underAt(q); if(chromatic>0.5) pc=mix(pc,half3(underAt(q+delta).r,pc.g,underAt(q-delta).b),half(0.42));\n" +
-        "   pc=mix(pc,half3(1.0),half(0.047+0.025*lift+0.105*(1.0-dark))); pc=mix(pc,half3(0.015,0.015,0.02),half((1.0-min(lift,1.0))*dark*0.42));\n" +
-        "   pc=rimLight(pc,p,pill,pe,0.55+0.55*lift);\n" +
-        "   float ring=clamp(1.0-abs(pe.x+pe.y*0.105)/max(pe.y*0.12,1.0),0.0,1.0); float directional=abs(n.y)*0.65+0.35; pc=mix(pc,half3(0.96,0.97,1.0),half(ring*directional*(0.05+0.11*lift)));\n" +
+        "   float2 delta=n*min(1.6,bend*(0.025+0.04*lift))*chromatic;\n" +
+        "   half3 pc=underAt(q); if(chromatic>0.5) pc=mix(pc,half3(underAt(q+delta).r,pc.g,underAt(q-delta).b),half(0.30));\n" +
+        "   pc=mix(pc,half3(1.0),half(0.030+0.015*lift+0.060*(1.0-dark))); pc=mix(pc,half3(0.015,0.015,0.02),half((1.0-min(lift*1.15,1.0))*dark*0.34));\n" +
+        "   pc=rimLight(pc,p,pill,pe,0.38+0.30*lift);\n" +
+        "   float ring=clamp(1.0-abs(pe.x+pe.y*0.105)/max(pe.y*0.12,1.0),0.0,1.0); float directional=abs(n.y)*0.65+0.35; pc=mix(pc,half3(0.96,0.97,1.0),half(ring*directional*(0.03+0.05*lift)));\n" +
         "   outColor=half4(pc*half(pa),half(pa))+outColor*half(1.0-pa);\n" +
         "  }\n" +
         " }\n" +
@@ -101,7 +101,7 @@ final class GlassShader {
         "half4 main(float2 uv) {\n" +
         " half4 orig=scene.eval(uv); if(lift<=0.002 || pill.z<=pill.x || pill.w<=pill.y) return orig;\n" +
         " float2 p=uv-float2(pad); float2 h=max((pill.zw-pill.xy)*0.5,float2(0.01)); float r=min(h.x,h.y)*roundness; float2 d=p-(pill.xy+pill.zw)*0.5; float2 q=d-clamp(d,-(h-r),h-r); float len=length(q); float e=len-r;\n" +
-        " if(e>=0.0) return orig; float dx=min(p.x-pill.x,pill.z-p.x); if(dx<0.0) return orig; float x=clamp(dx/max(r*(0.66+0.30*lift),1.0),0.0,1.0); float profile=mix(1.0-sqrt(max(0.0,x*(2.0-x))),pow(1.0-x,1.65),0.30+0.25*lift); float bend=r*(0.15+0.85*lift)*strengthScale*profile*(0.30+0.70*lift); float side=p.x<(pill.x+pill.z)*0.5?-1.0:1.0; float mask=clamp(dx/2.0,0.0,1.0); float2 pos=float2(uv.x-side*bend,uv.y); float2 delta=float2(side*min(3.0,bend*(0.035+0.06*lift))*chromatic,0.0); half4 gg=scene.eval(pos); half4 refr=gg; if(chromatic>0.5) { half4 rr=scene.eval(pos+delta); half4 bb=scene.eval(pos-delta); half a=max(rr.a,max(gg.a,bb.a)); refr=mix(gg,half4(min(half3(rr.r,gg.g,bb.b),half3(a)),a),half(0.42)); } return mix(orig,refr,half(mask)); }";
+        " if(e>=0.0) return orig; float dx=min(p.x-pill.x,pill.z-p.x); if(dx<0.0) return orig; float x=clamp(dx/max(r*(0.66+0.30*lift),1.0),0.0,1.0); float profile=mix(1.0-sqrt(max(0.0,x*(2.0-x))),pow(1.0-x,2.1),0.45+0.25*lift); float bend=r*(0.10+0.65*lift)*strengthScale*profile*(0.35+0.65*lift); float side=p.x<(pill.x+pill.z)*0.5?-1.0:1.0; float mask=clamp(dx/2.0,0.0,1.0); float2 pos=float2(uv.x-side*bend,uv.y); float2 delta=float2(side*min(1.8,bend*(0.025+0.04*lift))*chromatic,0.0); half4 gg=scene.eval(pos); half4 refr=gg; if(chromatic>0.5) { half4 rr=scene.eval(pos+delta); half4 bb=scene.eval(pos-delta); half a=max(rr.a,max(gg.a,bb.a)); refr=mix(gg,half4(min(half3(rr.r,gg.g,bb.b),half3(a)),a),half(0.32)); } return mix(orig,refr,half(mask)); }";
     static final String PANEL =
         "uniform shader scene; uniform float2 size; uniform float radius; uniform float density; uniform float dark; uniform float strengthScale; uniform float chromatic; uniform float frost; uniform float pad;\n" +
         "half4 main(float2 uv){float2 p=uv-float2(pad); float2 h=size*0.5; float r=min(radius,min(h.x,h.y)); float2 d=p-h; float2 q=abs(d)-(h-r); float edge=length(max(q,0.0))+min(max(q.x,q.y),0.0)-r; float alpha=clamp(0.5-edge,0.0,1.0); if(alpha<=0.0)return half4(0.0); float2 n=sign(d)*max(q,0.0); if(length(n)<0.001)n= q.x>q.y?float2(sign(d.x),0.0):float2(0.0,sign(d.y)); n=n/max(length(n),0.001); float depth=min(36.0*density,0.30*min(size.x,size.y)); float profile=clamp(-edge/max(depth,1.0),0.0,1.0); float bend=depth*1.45*strengthScale*(1.0-sqrt(max(0.0,profile*(2.0-profile))))*(1.0-frost); float2 t=uv+n*bend; float2 delta=n*bend*0.10*chromatic; half3 c=scene.eval(t).rgb; if(chromatic>0.5)c=half3(scene.eval(t+delta).r,c.g,scene.eval(t-delta).b); half3 tint=mix(half3(0.98,0.98,0.99),half3(0.08,0.08,0.095),half(dark)); c=mix(c,tint,half(mix(0.42,0.37,dark))); float rim=clamp(1.0+edge/max(1.22*density,1.0),0.0,1.0); float shine=pow(clamp(abs(n.x+n.y)*0.7071,0.0,1.0),1.5); c=mix(c,half3(1.0),half(rim*shine*mix(0.30,0.13,dark))); return half4(c*half(alpha),half(alpha));}";

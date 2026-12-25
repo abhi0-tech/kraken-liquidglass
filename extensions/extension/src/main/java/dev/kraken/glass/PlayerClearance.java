@@ -22,7 +22,14 @@ final class PlayerClearance {
     private long lastShortsUpdate;
     private WeakReference<View> shiftedProgress=new WeakReference<>(null);
     private float progressBase,progressApplied;
-    private static final String[] FOOTER_GROUPS={"reel_player_delegated_overlay","reel_player_footer_container","reel_bottom_action_bar_container","reel_right_footer_offline"};
+    private static final String[] FOOTER_GROUPS={"reel_player_footer_container","reel_bottom_action_bar_container"};
+    // Footer/progress views lifted by translation only, with their native
+    // translation remembered so leaving Shorts restores them exactly.
+    private final java.util.WeakHashMap<View,float[]> lifted=new java.util.WeakHashMap<>();
+    private WeakReference<View> cachedFragment=new WeakReference<>(null);
+    private java.util.List<View> cachedFooters=new java.util.ArrayList<>();
+    private WeakReference<View> cachedProgress=new WeakReference<>(null);
+    private long lastFooterFind;
     private static Field miniHeight,miniEnabled,miniNav,miniContainer;
     private static Method miniSetHeight;
     private static boolean searchedMini;
@@ -47,90 +54,63 @@ final class PlayerClearance {
     private void applyShorts(float ceiling,float density){
         View fragment=shortsRoot.get();if(fragment==null)return;
         long now=android.os.SystemClock.uptimeMillis();
-        if((paddedShorts.get()==fragment||adjustedViewport.get()!=null)&&now-lastShortsUpdate<100)return;
-        lastShortsUpdate=now;
-        // Use the very same measured view that YouTube's native Shorts inset
-        // controller (mef) uses. A bottom margin remeasures video AND overlay,
-        // instead of padding the fragment and clipping its absolute Litho footer.
-        View viewport=shortsViewport.get();
-        if(viewport!=null&&contains(fragment,viewport)&&viewport.isShown()
-                &&viewport.getLayoutParams() instanceof ViewGroup.MarginLayoutParams){
-            if(adjustedViewport.get()!=viewport){
-                restoreShorts();
-                adjustedViewport=new WeakReference<>(viewport);
-                baseMargin=appliedMargin=((ViewGroup.MarginLayoutParams)viewport.getLayoutParams()).bottomMargin;
+        // Never resize the Shorts viewport. Changing its bottom margin (or
+        // fragment padding) remeasures the player and recreates the video
+        // surface, which is the black flash / jump seen while Shorts is
+        // opening and closing. Shorts stays full-bleed behind the capsule;
+        // only the footer (title/channel/actions) and the progress bar are
+        // lifted above the capsule by translation, which neither
+        // remeasures nor touches the surface.
+        if(cachedFragment.get()!=fragment||now-lastFooterFind>1000){
+            cachedFragment=new WeakReference<>(fragment);lastFooterFind=now;
+            cachedFooters=new java.util.ArrayList<>();
+            for(String name:FOOTER_GROUPS){
+                int id=fragment.getResources().getIdentifier(name,"id",fragment.getContext().getPackageName());
+                View v=id==0?null:findLargest(fragment,id);
+                if(v!=null&&v.getHeight()>0&&v.getHeight()<=fragment.getHeight()*0.35f)cachedFooters.add(v);
             }
-            ViewGroup.MarginLayoutParams lp=(ViewGroup.MarginLayoutParams)viewport.getLayoutParams();
-            if(lp.bottomMargin!=appliedMargin)baseMargin=lp.bottomMargin;
-            viewport.getLocationInWindow(xy);
-            float naturalBottom=xy[1]+viewport.getHeight()+lp.bottomMargin-baseMargin;
-            // Reserve a stable gap above the glass; native footer/seekbar remain
-            // inside the remeasured player rather than being independently lifted.
-            int extra=Math.max(0,(int)Math.ceil(naturalBottom-ceiling+8*density));
-            int desired=baseMargin+Math.min(extra,Math.round(fragment.getHeight()*0.22f));
-            if(Math.abs(desired-lp.bottomMargin)>2){
-                lp.bottomMargin=desired;viewport.setLayoutParams(lp);appliedMargin=desired;
-                Log.i("KrakenGlass","Native Shorts viewport margin="+desired+" baseline="+baseMargin+" view="+viewport.getClass().getName());
-            }else appliedMargin=lp.bottomMargin;
-            return;
-        }
-        restoreViewport();
-        if(paddedShorts.get()!=fragment){
-            restoreShorts();paddedShorts=new WeakReference<>(fragment);
-            basePadding=appliedPadding=fragment.getPaddingBottom();
-        }
-        int current=fragment.getPaddingBottom();
-        if(current!=appliedPadding)basePadding=current;
-        // Same unit as Morphe's native Shorts inset: the fragment's measured
-        // viewport. Reflow the native player, progress and content together.
-        fragment.getLocationInWindow(xy);
-        float bottom=xy[1]+fragment.getHeight();
-        int desired=Math.max(basePadding,Math.round(bottom-ceiling+16*density));
-        // Keep an extra small safe zone for the bottom audio control/title even
-        // when native room was already reserved. Never stack with previous padding.
-        desired=Math.max(desired,basePadding+Math.round(12*density));
-        desired=Math.min(desired,Math.max(basePadding,Math.round(fragment.getHeight()*0.22f)));
-        if(Math.abs(desired-current)>2){
-            fragment.setPadding(fragment.getPaddingLeft(),fragment.getPaddingTop(),fragment.getPaddingRight(),desired);
-            appliedPadding=desired;
-            Log.i("KrakenGlass","Shorts viewport bottom="+bottom+" glass="+ceiling+" native="+basePadding+" inset="+desired);
-        }else appliedPadding=current;
-        // Litho footer groups may extend past their own measured rectangle, while
-        // the fragment still clips at the new safe viewport. Do not change the
-        // clip on the video, entire screen or any non-Shorts container.
-        java.util.HashSet<ViewGroup> active=new java.util.HashSet<>();
-        for(String name:FOOTER_GROUPS){
-            int id=fragment.getResources().getIdentifier(name,"id",fragment.getContext().getPackageName());
-            View v=id==0?null:findLargest(fragment,id);
-            if(!(v instanceof ViewGroup))continue;
-            ViewGroup group=(ViewGroup)v;active.add(group);
-            if(!footerClips.containsKey(group)){
-                footerClips.put(group,new boolean[]{group.getClipChildren(),group.getClipToPadding()});
-                group.setClipChildren(false);group.setClipToPadding(false);
-                Log.i("KrakenGlass","Shorts footer clip "+name+" "+group.getWidth()+"x"+group.getHeight());
+            // Lift only the outermost footer if one contains another.
+            java.util.List<View> outermost=new java.util.ArrayList<>();
+            for(View v:cachedFooters){
+                boolean nested=false;
+                for(View other:cachedFooters)if(other!=v&&contains(other,v)){nested=true;break;}
+                if(!nested)outermost.add(v);
             }
+            cachedFooters=outermost;
+            int progressId=fragment.getResources().getIdentifier("reel_progress_bar","id",fragment.getContext().getPackageName());
+            View progress=progressId==0?null:findLargest(fragment,progressId);
+            cachedProgress=new WeakReference<>(
+                progress!=null&&progress.getHeight()>0&&progress.getHeight()<=fragment.getHeight()*0.25f?progress:null);
         }
-        for(ViewGroup group:new java.util.ArrayList<>(footerClips.keySet()))
-            if(!active.contains(group))restoreFooter(group);
-        // Some native variants position the progress presenter absolutely rather
-        // than against the remeasured viewport. Correct only the small presenter,
-        // and only after the root has settled.
-        if(fragment.isLayoutRequested())return;
-        int progressId=fragment.getResources().getIdentifier("reel_progress_bar","id",fragment.getContext().getPackageName());
-        View progress=progressId==0?null:findLargest(fragment,progressId);
-        if(progress==null||progress.getHeight()<=0||progress.getHeight()>fragment.getHeight()*0.25f){restoreProgress();return;}
-        if(shiftedProgress.get()!=progress){
-            restoreProgress();shiftedProgress=new WeakReference<>(progress);
-            progressBase=progressApplied=progress.getTranslationY();
+        java.util.HashSet<View> active=new java.util.HashSet<>();
+        for(View footer:cachedFooters){
+            if(footer.isAttachedToWindow()&&footer.isShown()&&liftAbove(footer,ceiling,120*density))active.add(footer);
         }
-        float translation=progress.getTranslationY();
-        if(Math.abs(translation-progressApplied)>0.75f)progressBase=translation;
-        progress.getLocationInWindow(xy);
-        float bottomAtRest=xy[1]+progress.getHeight()-translation+progressBase;
-        float next=progressBase-Math.min(80*density,Math.max(0,bottomAtRest-ceiling+2*density));
-        if(Math.abs(next-translation)>0.75f)progress.setTranslationY(next);
-        progressApplied=next;
-
+        View progress=cachedProgress.get();
+        if(progress!=null&&progress.isAttachedToWindow()&&progress.isShown()
+                &&liftAbove(progress,ceiling,120*density))active.add(progress);
+        for(View v:new java.util.ArrayList<>(lifted.keySet()))
+            if(!active.contains(v))restoreLift(v);
+    }
+    /** Translate a bottom-anchored overlay so its bottom sits at the ceiling. */
+    private boolean liftAbove(View v,float ceiling,float maxLift){
+        float[] state=lifted.get(v);
+        float current=v.getTranslationY();
+        float base=state==null?current:state[0];
+        if(state!=null&&Math.abs(current-state[1])>0.75f)base=current; // native moved it
+        v.getLocationInWindow(xy);
+        float bottomAtRest=xy[1]+v.getHeight()-current+base;
+        float lift=Math.min(maxLift,Math.max(0f,bottomAtRest-ceiling));
+        float next=base-lift;
+        if(lift<=0.75f){restoreLift(v);return false;}
+        if(Math.abs(next-current)>0.75f)v.setTranslationY(next);
+        lifted.put(v,new float[]{base,next});
+        return true;
+    }
+    private void restoreLift(View v){
+        float[] state=lifted.remove(v);
+        if(v!=null&&state!=null&&Math.abs(v.getTranslationY()-state[1])<0.75f)
+            v.setTranslationY(state[0]);
     }
     private static View findLargest(View root,int id){
         if(root==null||!root.isShown()||root.getAlpha()==0)return null;
@@ -165,6 +145,9 @@ final class PlayerClearance {
         adjustedViewport=new WeakReference<>(null);
     }
     private void restoreShorts(){
+        for(View v:new java.util.ArrayList<>(lifted.keySet()))restoreLift(v);
+        cachedFragment=new WeakReference<>(null);cachedFooters=new java.util.ArrayList<>();
+        cachedProgress=new WeakReference<>(null);
         restoreViewport();
         restoreProgress();
         View fragment=paddedShorts.get();
