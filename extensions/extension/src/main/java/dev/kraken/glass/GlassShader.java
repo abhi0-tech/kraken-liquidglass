@@ -81,15 +81,7 @@ final class GlassShader {
         "   float2 delta=n*min(4.0,bend*(0.06+0.10*lift))*chromatic;\n" +
         "   half3 pc=underAt(q); if(chromatic>0.5) pc=mix(pc,half3(underAt(q+delta).r,pc.g,underAt(q-delta).b),half(0.55));\n" +
         "   pc=mix(pc,half3(1.0),half(0.030+0.015*lift+0.060*(1.0-dark))); pc=mix(pc,half3(0.015,0.015,0.02),half((1.0-min(lift*1.15,1.0))*dark*0.34));\n" +
-        "   // The navbar itself must stay visible under the enlarged pill: draw
-   // its rim/edge at the refracted sample position so the horizontal
-   // edges bend inside the lens instead of vanishing into the dark fill.
-   float2 be=capsule(q,bounds);
-   float barEdge=clamp(1.0-abs(be.x)/max(2.5,pe.y*0.035),0.0,1.0);
-   float barBody=clamp(0.5-be.x,0.0,1.0);
-   pc=mix(pc,mix(half3(0.10,0.11,0.13),half3(0.92,0.93,0.95),half(1.0-dark)),half(barBody*lift*0.16));
-   pc=mix(pc,half3(0.96,0.97,1.0),half(barEdge*(0.30+0.50*lift)));
-   pc=rimLight(pc,p,pill,pe,0.58+0.48*lift);\n" +
+        "   float2 be=capsule(q,bounds); float barEdge=clamp(1.0-abs(be.x)/max(2.5,pe.y*0.035),0.0,1.0); float barBody=clamp(0.5-be.x,0.0,1.0); pc=mix(pc,mix(half3(0.10,0.11,0.13),half3(0.92,0.93,0.95),half(1.0-dark)),half(barBody*lift*0.16)); pc=mix(pc,half3(0.96,0.97,1.0),half(barEdge*(0.30+0.50*lift))); pc=rimLight(pc,p,pill,pe,0.58+0.48*lift);\n" +
         "   float ring=clamp(1.0-abs(pe.x+pe.y*0.105)/max(pe.y*0.12,1.0),0.0,1.0); float directional=abs(n.y)*0.65+0.35; pc=mix(pc,half3(0.96,0.97,1.0),half(ring*directional*(0.05+0.10*lift)));\n" +
         "   outColor=half4(pc*half(pa),half(pa))+outColor*half(1.0-pa);\n" +
         "  }\n" +
