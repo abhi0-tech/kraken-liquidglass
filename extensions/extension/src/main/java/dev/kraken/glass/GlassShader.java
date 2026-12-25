@@ -76,7 +76,7 @@ final class GlassShader {
         "   if(frost>0.5) { half3 fc=mix(underAt(p),mix(half3(0.85),half3(0.38),half(dark)),half(0.55)); fc=rimLight(fc,p,pill,pe,0.34); return half4(fc*half(pa),half(pa))+outColor*half(1.0-pa); }\n" +
         "   float2 n=normalAt(p,pill);\n" +
         "   float x=clamp(-pe.x/max(pe.y*(0.66+0.30*lift),1.0),0.0,1.0);\n" +
-        "   float profile=mix(1.0-sqrt(max(0.0,x*(2.0-x))),pow(1.0-x,1.8),0.35+0.25*lift); float bend=pe.y*(0.14+0.85*lift)*strengthScale*profile;\n" +
+        "   float profile=mix(1.0-sqrt(max(0.0,x*(2.0-x))),pow(1.0-x,2.4),0.50+0.20*lift); float bend=pe.y*(0.06+0.34*lift)*strengthScale*profile;\n" +
         "   float2 q=p-n*bend;\n" +
         "   float2 delta=n*min(2.2,bend*(0.03+0.05*lift))*chromatic;\n" +
         "   half3 pc=underAt(q); if(chromatic>0.5) pc=mix(pc,half3(underAt(q+delta).r,pc.g,underAt(q-delta).b),half(0.36));\n" +
