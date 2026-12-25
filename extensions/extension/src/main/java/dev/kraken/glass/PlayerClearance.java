@@ -82,6 +82,16 @@ final class PlayerClearance {
             // for a thin full-width progress/seek view at the bottom.
             View progress=findSeekbar(fragment.getRootView(),0,new int[]{2000});
             if(progress==null)progress=findSeekbarFallback(fragment.getRootView(),bar,0,new int[]{2000});
+            if(cachedFooters.isEmpty()){
+                java.util.List<View> found=new java.util.ArrayList<>();
+                collectFooters(fragment.getRootView(),bar,progress,0,new int[]{2000},found);
+                // Outermost only.
+                for(View v:found){
+                    boolean nested=false;
+                    for(View other:found)if(other!=v&&contains(other,v)){nested=true;break;}
+                    if(!nested)cachedFooters.add(v);
+                }
+            }
             cachedProgress=new WeakReference<>(progress);
             if(progress!=null){
                 String line="Shorts seekbar "+progress.getClass().getSimpleName()
@@ -105,7 +115,9 @@ final class PlayerClearance {
             if(footer.isAttachedToWindow()&&footer.isShown()&&liftAbove(footer,footerCeiling,160*density))active.add(footer);
         }
         View progress=cachedProgress.get();
-        if(progress!=null&&progress.isAttachedToWindow()&&progress.isShown()
+        boolean progressInFooter=false;
+        if(progress!=null)for(View footer:cachedFooters)if(contains(footer,progress))progressInFooter=true;
+        if(progress!=null&&!progressInFooter&&progress.isAttachedToWindow()&&progress.isShown()
                 &&liftAbove(progress,ceiling,120*density))active.add(progress);
         for(View v:new java.util.ArrayList<>(lifted.keySet()))
             if(!active.contains(v))restoreLift(v);
@@ -193,6 +205,32 @@ final class PlayerClearance {
             }
         }
         return best;
+    }
+    /**
+     * Footer ids do not resolve on current builds (logged empty), so fall
+     * back to shape: a wide overlay block taller than the seekbar, sitting
+     * in the bottom strip above the seekbar, neither navbar nor container.
+     */
+    private static void collectFooters(View v,View bar,View progress,int depth,int[] budget,java.util.List<View> out){
+        if(v==null||depth>16||budget[0]--<=0||v.getVisibility()!=View.VISIBLE)return;
+        try{
+            String name=idName(v);
+            View root=v.getRootView();
+            float density=v.getResources().getDisplayMetrics().density;
+            if(v!=bar&&v!=progress&&!contains(v,bar)&&!contains(bar,v)
+                    &&!"bottom_bar_container".equals(name)&&!"pivot_bar".equals(name)
+                    &&v.getWidth()>=root.getWidth()*0.7f
+                    &&v.getHeight()>72*density&&v.getHeight()<=root.getHeight()*0.35f){
+                int[] pos=new int[2];v.getLocationInWindow(pos);
+                int[] rootPos=new int[2];root.getLocationInWindow(rootPos);
+                int bottom=pos[1]+v.getHeight()-rootPos[1];
+                if(bottom>=root.getHeight()*0.80f&&bottom<root.getHeight()-8*density)out.add(v);
+            }
+        }catch(RuntimeException ignored){}
+        if(v instanceof ViewGroup){
+            ViewGroup g=(ViewGroup)v;
+            for(int i=0;i<g.getChildCount();i++)collectFooters(g.getChildAt(i),bar,progress,depth+1,budget,out);
+        }
     }
     private static String lastCandidateLog="";
     private static String lastSeekbarLog="";
