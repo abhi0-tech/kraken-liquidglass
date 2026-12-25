@@ -147,8 +147,10 @@ final class PlayerClearance {
         View progress=cachedProgress.get();
         boolean progressInFooter=false;
         if(progress!=null)for(View footer:cachedFooters)if(contains(footer,progress))progressInFooter=true;
+        // Seekbar sits a little lower than the capsule ceiling so its
+        // line clears the title/audio row instead of cutting through it.
         if(progress!=null&&!progressInFooter&&progress.isAttachedToWindow()&&progress.isShown()
-                &&liftAbove(progress,ceiling,120*density))active.add(progress);
+                &&liftAbove(progress,ceiling+4*density,120*density))active.add(progress);
         for(View v:new java.util.ArrayList<>(lifted.keySet()))
             if(!active.contains(v))restoreLift(v);
     }
