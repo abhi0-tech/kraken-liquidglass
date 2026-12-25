@@ -1044,7 +1044,8 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 // remap: that shifted the Home/Profile lens off its icon
                 // as it enlarged.
                 float growth=Math.min(1f,l);growth=growth*growth*(3f-2f*growth);
-                float targetHalf=halfRest*(1+0.22f*growth)*(1+stretch);
+                float enlarge=KrakenSettings.pillEnlarge()/100f;
+                float targetHalf=halfRest*(1+0.22f*(enlarge/1.3f)*growth)*(1+stretch);
                 if(save)right.snap(targetHalf);else right.step(targetHalf,520f,42f,dt);
                 float middle=left.value,half=Math.min(Math.max(1f,right.value),c.bounds.width()/2f);
                 // Screen-edge safety only, with generous overhang allowed;
@@ -1054,7 +1055,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 float cy=capsule.centerY();
                 float room=Math.max(pillHeight*.5f,c.rootXY[1]+c.root.getHeight()-oy-cy);
                 float restHeight=pillHeight*0.95f;
-                float lensHeight=Math.min(pillWidth*0.95f,pillHeight*1.65f);
+                float lensHeight=Math.min(pillWidth*1.15f,pillHeight*enlarge);
                 float renderedHeight=Math.min(2f*room,
                     (restHeight+(lensHeight-restHeight)*growth)*(1-stretch*0.35f));
                 pill.set(middle-half-ox,cy-renderedHeight/2,middle+half-ox,cy+renderedHeight/2);
@@ -1094,7 +1095,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             }
             long cfg=KrakenSettings.strength()+1000L*KrakenSettings.rounding()+1000000L*KrakenSettings.blurAmount()
                 +10000000000L*KrakenSettings.navbarTint()+(KrakenSettings.chromatic()?100000000L:0)+(KrakenSettings.blur()?200000000L:0)+(KrakenSettings.glow()?400000000L:0)+(save?800000000L:0)+(c.shorts?1600000000L:0)+(c.dark()?3200000000L:0)
-                +100000000000L*KrakenSettings.iconSpacing()+(KrakenSettings.iconLabels()?200000000000L:0);
+                +100000000000L*KrakenSettings.iconSpacing()+(KrakenSettings.iconLabels()?200000000000L:0)+10000000000000L*KrakenSettings.pillEnlarge();
             boolean configChanged=cfg!=lastConfig;lastConfig=cfg;
             if(!prepared||moved||configChanged){
                 baseShader.setFloatUniform("bounds",capsule.left,capsule.top,capsule.right,capsule.bottom);

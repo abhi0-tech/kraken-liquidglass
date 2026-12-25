@@ -85,6 +85,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
     static boolean iconLabels() { return bool("icon_labels",true); }
     static int iconSpacing() { return Math.max(70,Math.min(110,number("icon_spacing",100))); }
     static boolean autoBackup() { return bool("auto_backup",false); }
+    static int pillEnlarge() { return Math.max(100,Math.min(220,number("pill_enlarge",130))); }
     private static boolean bool(String key,boolean fallback){return prefs==null?fallback:prefs.getBoolean(key,fallback);}
     private static int number(String key,int fallback){return prefs==null?fallback:prefs.getInt(key,fallback);}
 
@@ -352,6 +353,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
             "Refraction, rim light and icon readability");
         PreferenceCategory lens=category(optics,a,"Pill and refraction");
         slider(lens,a,"Refraction strength","%",0,100,"strength",100);
+        slider(lens,a,"Pill enlargement","%",100,220,"pill_enlarge",130);
         toggle(lens,a,"Colour split at edges","chromatic",true)
             .setSummary("Rainbow fringe where the glass curves, like real liquid glass");
         toggle(lens,a,"Icon contrast glow","glow",true)
@@ -424,7 +426,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
                 }).show();return true;
         });maintenance.addPreference(reset);
         PreferenceCategory about=category(page,a,"About");
-        Preference version=new Preference(a);version.setTitle("Version");version.setSummary("0.4.57");
+        Preference version=new Preference(a);version.setTitle("Version");version.setSummary("0.4.58");
         version.setIcon(new GlassIcon(a));version.setSelectable(false);about.addPreference(version);
         Preference github=new Preference(a);github.setTitle("GitHub");github.setIcon(new Mark(a,"link"));
         github.setSummary("Source code and releases");
