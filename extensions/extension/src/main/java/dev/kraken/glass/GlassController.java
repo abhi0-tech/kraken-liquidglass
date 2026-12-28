@@ -916,7 +916,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     private static final class GlassOverlay extends Drawable {
         private final GlassController c;
         private final RenderNode scene=new RenderNode("KrakenScene"),base=new RenderNode("KrakenBase"),
-            pillNode=new RenderNode("KrakenMovingLens"),glyphs=new RenderNode("KrakenGlyphs");
+            pillNode=new RenderNode("KrakenMovingLens"),glyphs=new RenderNode("KrakenGlyphs"),glyphsSelected=new RenderNode("KrakenGlyphsSelected");
         private final RuntimeShader baseShader=new RuntimeShader(GlassShader.BAR_LAYER),
             pillShader=new RuntimeShader(GlassShader.PILL_LAYER),glowShader=new RuntimeShader(GlassShader.GLOW),
             iconShader=new RuntimeShader(GlassShader.ICONS);
@@ -953,7 +953,15 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         private MotionState continueFrom;
         private WeakReference<View> lastTab=new WeakReference<>(null);
         GlassOverlay(GlassController c){this.c=c;}
-        void release(){prepared=false;animating=false;framePosted=false;android.view.Choreographer.getInstance().removeFrameCallback(frameTick);scene.discardDisplayList();base.discardDisplayList();pillNode.discardDisplayList();glyphs.discardDisplayList();}
+        private static void setSelectedRecursive(View v,boolean selected,java.util.IdentityHashMap<View,Boolean> saved){
+            if(!saved.containsKey(v))saved.put(v,v.isSelected());
+            v.setSelected(selected);
+            if(v instanceof ViewGroup){
+                ViewGroup g=(ViewGroup)v;
+                for(int i=0;i<g.getChildCount();i++)setSelectedRecursive(g.getChildAt(i),selected,saved);
+            }
+        }
+        void release(){prepared=false;animating=false;framePosted=false;android.view.Choreographer.getInstance().removeFrameCallback(frameTick);scene.discardDisplayList();base.discardDisplayList();pillNode.discardDisplayList();glyphs.discardDisplayList();glyphsSelected.discardDisplayList();}
         void update(){
             long now=android.view.animation.AnimationUtils.currentAnimationTimeMillis();
             boolean save=c.saving(),changed=save!=lastSaving;lastSaving=save;
@@ -970,7 +978,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             boolean moved=rebuildLayers||x!=ox||y!=oy||width!=w||height!=h;
             ox=x;oy=y;w=width;h=height;
             if(moved||!prepared){
-                scene.setPosition(0,0,w,h);base.setPosition(0,0,w,h);glyphs.setPosition(0,0,w,h);
+                scene.setPosition(0,0,w,h);base.setPosition(0,0,w,h);glyphs.setPosition(0,0,w,h);glyphsSelected.setPosition(0,0,w,h);
                 setBounds(ox-c.rootXY[0],oy-c.rootXY[1],ox-c.rootXY[0]+w,oy-c.rootXY[1]+h);
             }
             capsule.set(c.bounds);capsule.offset(-ox,-oy);
@@ -1123,6 +1131,17 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                         c.drawIcon(ic,child,ox,oy);
                     }
                 }finally{glyphs.endRecording();}
+                Canvas sc=glyphsSelected.beginRecording(w,h);
+                try{
+                    for(int i=0;i<tabs.getChildCount();i++){
+                        View child=tabs.getChildAt(i);
+                        if(child.getVisibility()!=View.VISIBLE||child.getWidth()==0)continue;
+                        java.util.IdentityHashMap<View,Boolean> saved=new java.util.IdentityHashMap<>();
+                        setSelectedRecursive(child,true,saved);
+                        try{c.drawIcon(sc,child,ox,oy);}
+                        finally{for(java.util.Map.Entry<View,Boolean> e:saved.entrySet())e.getKey().setSelected(e.getValue());}
+                    }
+                }finally{glyphsSelected.endRecording();}
                 foregroundDirty=false;lastForeground=now;
             }
             if(!prepared||configChanged||redrawIcons){
@@ -1178,11 +1197,14 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                     // Chain, don't replace: icon refraction inner,
                     // contrast glow outer, so both survive.
                     RenderEffect iconFx=RenderEffect.createRuntimeShaderEffect(iconShader,"scene");
-                    glyphs.setRenderEffect(glyphGlow!=null
+                    RenderEffect glyphFx=glyphGlow!=null
                         ? RenderEffect.createChainEffect(glyphGlow,iconFx)
-                        : iconFx);
+                        : iconFx;
+                    glyphs.setRenderEffect(glyphFx);
+                    glyphsSelected.setRenderEffect(glyphFx);
                 }else{
                     glyphs.setRenderEffect(glyphGlow);
+                    glyphsSelected.setRenderEffect(glyphGlow);
                 }
             }
             boolean entering=entryStart!=0;
@@ -1211,6 +1233,17 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 canvas.drawRenderNode(base);
                 if(hasPill)canvas.drawRenderNode(pillNode);
                 canvas.drawRenderNode(glyphs);
+                if(hasPill&&lift.value>0.35f){
+                    int clipSave=canvas.save();
+                    android.graphics.Path clip=new android.graphics.Path();
+                    float rr=Math.min(pill.width(),pill.height())/2f;
+                    clip.addRoundRect(pill,rr,rr,android.graphics.Path.Direction.CW);
+                    canvas.clipPath(clip);
+                    glyphsSelected.setAlpha(Math.min(1f,(lift.value-0.35f)/0.65f));
+                    canvas.drawRenderNode(glyphsSelected);
+                    glyphsSelected.setAlpha(1f);
+                    canvas.restoreToCount(clipSave);
+                }
             }catch(RuntimeException|LinkageError e){c.fail(e);}
             finally{canvas.restoreToCount(saved);}
         }
