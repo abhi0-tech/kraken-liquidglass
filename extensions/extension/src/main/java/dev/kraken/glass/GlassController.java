@@ -1174,6 +1174,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                     iconShader.setFloatUniform("chromatic",KrakenSettings.chromatic()&&!save?1f:0f);
                     iconShader.setFloatUniform("strengthScale",KrakenSettings.strength()/100f);
                     iconShader.setFloatUniform("roundness",KrakenSettings.rounding()/100f);
+                    iconShader.setFloatUniform("dark",c.dark()?1f:0f);
                     // Chain, don't replace: icon refraction inner,
                     // contrast glow outer, so both survive.
                     RenderEffect iconFx=RenderEffect.createRuntimeShaderEffect(iconShader,"scene");
