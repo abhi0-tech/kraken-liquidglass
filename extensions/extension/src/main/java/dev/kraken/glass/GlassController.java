@@ -1169,7 +1169,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                     pillShader.setFloatUniform("roundness",KrakenSettings.rounding()/100f);
                     pillNode.setRenderEffect(RenderEffect.createRuntimeShaderEffect(pillShader,"scene"));
                     iconShader.setFloatUniform("pill",pill.left,pill.top,pill.right,pill.bottom);
-                    iconShader.setFloatUniform("lift",save?0f:Math.max(l,0.35f));
+                    iconShader.setFloatUniform("lift",save?0f:Math.min(l,1f));
                     iconShader.setFloatUniform("pad",0f);
                     iconShader.setFloatUniform("chromatic",KrakenSettings.chromatic()&&!save?1f:0f);
                     iconShader.setFloatUniform("strengthScale",KrakenSettings.strength()/100f);
