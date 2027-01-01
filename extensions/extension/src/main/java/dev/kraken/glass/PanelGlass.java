@@ -51,13 +51,15 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private static boolean special(View v){return qualityViews.containsKey(v)||submenus.containsKey(v);}
     private static final class Labels{
         final java.util.HashSet<String> speeds=new java.util.HashSet<>(),qualities=new java.util.HashSet<>();
-        boolean qualityTitle,normal,slider,list,autoShorts,description,clearScreen;
+        boolean qualityTitle,normal,slider,list,autoShorts,description,clearScreen,unsubscribe,hide;
         int remaining=360;
         void read(CharSequence value){
             if(value==null)return;
             String text=value.toString();
             String lower=text.toLowerCase(java.util.Locale.ROOT);
             lower=lower.trim();
+            unsubscribe|=lower.equals("unsubscribe");
+            hide|=lower.equals("hide");
             autoShorts|=lower.contains("autoplay shorts");
             description|=lower.equals("description");
             clearScreen|=lower.contains("clear screen");
@@ -296,7 +298,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
     private BitmapShader backdrop,videoShader;
     private final WeakHashMap<View,Drawable> backgrounds=new WeakHashMap<>();
     private GlassBackground nativeGlass;
-    private boolean running,playerSettings,reelHostCached,wholeSheet; private int lastKind=-1;
+    private boolean running,playerSettings,reelHostCached,wholeSheet,subscriptionOverflow; private int lastKind=-1;
     private RenderEffect sheetEffect;
     private long lastSurfaceCheck;
     private long lastValidation,lastThemeCheck,lastGeometryChange;
@@ -874,6 +876,14 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         if(kind==0&&registered!=null)kind=registered;
         if(kind!=0&&submenuBounds(v,host))v=outerSubmenu(v,host,kind);
         if(!safePanel(v,host))return false;
+        // The Subscriptions overflow list can be partly transparent (including
+        // the upcoming/live menu). Its empty margin samples can contain only
+        // foreground glyphs. Voting on those pixels mistakes text for the plate,
+        // reversing the shader's key and erasing the very glyphs it must keep.
+        // Scope this to narrow external feed popups, never watch/Shorts sheets.
+        boolean subscriptionOverflow=kind==0&&v.getRootView()!=host.getRootView()
+            &&v.getWidth()<host.getWidth()*.90f
+            &&(GlassController.subscriptionsActive(host)||labels.unsubscribe&&labels.hide);
         boolean playerMenu=heading(v,"Quality")&&heading(v,"Playback speed");
         int playerId=viewId(v,"player_settings_menu");
         for(View n=v;n!=null&&n!=host&&!playerMenu;){
@@ -907,7 +917,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         // previous panel may already be restored by transition time, so
         // this keys off the last installed sheet's time/height, not it.
         boolean sessionAlive=false;
-        if(kind==0){
+        if(kind==0&&!subscriptionOverflow){
             Long at=lastSheetAt.get(host);Integer lastH=lastSheetHeight.get(host);
             long nowMs=SystemClock.uptimeMillis();
             sessionAlive=at!=null&&nowMs-at<15000;
@@ -958,11 +968,16 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
         }
         try{
             PanelGlass panel=new PanelGlass(v,host,frame);panel.playerSettings=playerMenu;panel.reelHostCached=reelHost(host)&&visibleId(v,"unified_share_panel")==null&&(descriptionOnly(v)||heading(v,"Clear screen")||playerMenu);
+            panel.subscriptionOverflow=subscriptionOverflow;
+            if(subscriptionOverflow)panel.dark=hostDark(host);
             installed.put(v,panel);byHost.put(host,panel);panel.bind(v);
             if(installed.get(v)!=panel)return false;
-            lastSheetAt.put(host,SystemClock.uptimeMillis());lastSheetHeight.put(host,v.getHeight());
-            if(kind==0&&!sessionAlive)mainSheetView.put(host,v);
-            Log.i("KrakenGlass","Native menu kind="+kind+" whole="+panel.wholeSheet+" player="+playerMenu+" "+viewTag(v));
+            if(!subscriptionOverflow){
+                lastSheetAt.put(host,SystemClock.uptimeMillis());lastSheetHeight.put(host,v.getHeight());
+                if(kind==0&&!sessionAlive)mainSheetView.put(host,v);
+            }
+            Log.i("KrakenGlass","Native menu kind="+kind+" whole="+panel.wholeSheet+" player="+playerMenu
+                +" subscriptionOverflow="+subscriptionOverflow+" "+viewTag(v));
             if(panel.wholeSheet)logSheet(v);
             return true;
         }catch(RuntimeException|LinkageError e){Log.w("KrakenGlass","Panel shader unavailable",e);return false;}
@@ -1307,14 +1322,15 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             if(!running)return;
             View v=target.get(),h=host.get();
             if(v==null||h==null||!enabled()||!actuallyVisible(v)){restore(v);return;}
-            lastSheetAt.put(h,SystemClock.uptimeMillis());
+            if(!subscriptionOverflow)lastSheetAt.put(h,SystemClock.uptimeMillis());
             android.view.Choreographer clock=android.view.Choreographer.getInstance();
             if(running)clock.postFrameCallback(this);
             // Track sheet motion on every vsync: if the shell or its content
             // moved/resized, redraw so the glass box follows the text.
             v.getLocationOnScreen(xy);
             int kind=submenus.containsKey(v)?submenus.get(v):qualityViews.containsKey(v)?1:0;
-            contentBounds(v,0,contentBounds);
+            if(subscriptionOverflow){contentBounds[0]=0;contentBounds[1]=v.getHeight();}
+            else contentBounds(v,0,contentBounds);
             // Glass rides the sheet for the whole dismissal. Restoring
             // once content had translated 35% of the shell height dropped
             // the glass at the start of the swipe-down, leaving the
@@ -1327,7 +1343,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             // entering from below and must not be restored.
             boolean validContent=contentBounds[1]-contentBounds[0]>=24*density;
             if(validContent)seenContent=true;
-            if(seenContent&&!validContent){restore(v);return;}
+            if(!subscriptionOverflow&&seenContent&&!validContent){restore(v);return;}
             if(xy[0]!=lastX||xy[1]!=lastY||v.getWidth()!=lastW||v.getHeight()!=lastH
                     ||Math.abs(contentBounds[0]-lastContentTop)>0.5f
                     ||Math.abs(contentBounds[1]-lastContentBottom)>0.5f){
@@ -1388,7 +1404,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             Backdrop b=backdrops.get(h);
             Frame fresh=b==null?null:b.clean;VideoFrame vf=b==null?null:b.video;
             boolean themeChanged=false;
-            if(now-lastThemeCheck>=500){lastThemeCheck=now;boolean nextDark=probablyDark(v,h);themeChanged=nextDark!=dark;dark=nextDark;}
+            if(!subscriptionOverflow&&now-lastThemeCheck>=500){lastThemeCheck=now;boolean nextDark=probablyDark(v,h);themeChanged=nextDark!=dark;dark=nextDark;}
             if(fresh!=null&&fresh!=requested&&fresh.w==h.getWidth()&&fresh.h==h.getHeight())soften(fresh);
             boolean videoChanged=vf!=videoFrame;
             int kind=submenus.containsKey(v)?submenus.get(v):qualityViews.containsKey(v)?1:0;
@@ -1406,7 +1422,10 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
                     complete.post(()->{if(actuallyVisible(complete))install(complete,h);});
                 }
             }
-            contentBounds(v,0,contentBounds);
+            // The anchored overflow's viewport is the surface. Scrolling its
+            // rows (including an edge stretch) must never resize the glass.
+            if(subscriptionOverflow){contentBounds[0]=0;contentBounds[1]=height;}
+            else contentBounds(v,0,contentBounds);
             float contentTop=contentBounds[0],contentBottom=contentBounds[1];
             boolean validContent=contentBottom-contentTop>=24*density;
             if(validContent)seenContent=true;
@@ -1456,7 +1475,7 @@ final class PanelGlass implements ViewTreeObserver.OnPreDrawListener, View.OnAtt
             shader.setFloatUniform("size",w,height);shader.setFloatUniform("density",density);
             shader.setFloatUniform("radius",Math.min(24*density,height*0.5f));
             shader.setFloatUniform("dark",dark?1:0);
-            shader.setFloatUniform("forceSurface",(float)kind);
+            shader.setFloatUniform("forceSurface",subscriptionOverflow?5f:(float)kind);
             shader.setFloatUniform("strengthScale",KrakenSettings.menuStrength()/100f);
             shader.setFloatUniform("chromatic",KrakenSettings.chromatic()?1:0);
             shader.setFloatUniform("opacity",KrakenSettings.menuOpacity()/100f);

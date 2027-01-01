@@ -126,8 +126,12 @@ final class GlassShader {
         "float2 vote(float2 uv){float bottom=sheetBottom>sheetTop?sheetBottom:size.y; half4 s=scene.eval(float2(size.x*uv.x,sheetTop+(bottom-sheetTop)*uv.y)); float3 rgb=float3(s.rgb)/max(float(s.a),0.001); float lum=dot(rgb,float3(0.2126,0.7152,0.0722)); float neutral=1.0-smoothstep(0.08,0.20,max(rgb.r,max(rgb.g,rgb.b))-min(rgb.r,min(rgb.g,rgb.b))); return float2((1.0-smoothstep(0.09,0.33,lum)-smoothstep(0.67,0.92,lum))*float(s.a)*neutral,float(s.a));}\n"+
         "half4 main(float2 p){\n"+
         " half4 src=scene.eval(p); float3 rgb=float3(src.rgb)/max(float(src.a),0.001);\n"+
-        " float2 votes=vote(float2(0.045,0.18))+vote(float2(0.955,0.18))+vote(float2(0.045,0.49))+vote(float2(0.955,0.49))+vote(float2(0.045,0.81))+vote(float2(0.955,0.81));\n"+
-        " if(votes.y<3.5) votes+=vote(float2(0.25,0.32))+vote(float2(0.75,0.32))+vote(float2(0.25,0.68))+vote(float2(0.75,0.68)); float isDark=abs(votes.x)>1.5?step(0.0,votes.x):dark; float surfacePresent=max(step(0.5,forceSurface),smoothstep(0.65,1.9,votes.y));\n"+
+        // Anchored Subscriptions overflow (mode 5): lock the native feed's
+        // theme polarity for the popup lifetime rather than vote on scrolling
+        // text pixels. All other menu compositor modes stay unchanged.
+        " float isDark=dark; float surfacePresent=1.0;\n"+
+        " if(forceSurface<4.5){float2 votes=vote(float2(0.045,0.18))+vote(float2(0.955,0.18))+vote(float2(0.045,0.49))+vote(float2(0.955,0.49))+vote(float2(0.045,0.81))+vote(float2(0.955,0.81));\n"+
+        " if(votes.y<3.5) votes+=vote(float2(0.25,0.32))+vote(float2(0.75,0.32))+vote(float2(0.25,0.68))+vote(float2(0.75,0.68)); isDark=abs(votes.x)>1.5?step(0.0,votes.x):dark; surfacePresent=max(step(0.5,forceSurface),smoothstep(0.65,1.9,votes.y));}\n"+
         " float lo=min(rgb.r,min(rgb.g,rgb.b)); float hi=max(rgb.r,max(rgb.g,rgb.b)); float neutral=1.0-smoothstep(0.045,0.14,hi-lo);\n"+
         // Strict key only for the speed sheet (kind=2), whose preset
         // buttons must stay solid. Quality/track/main-return arrive as

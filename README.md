@@ -5,7 +5,7 @@ bottom navigation bar with a floating liquid-glass capsule — real backdrop ref
 an elastic selection lens you can drag across tabs, and matching glass menus and
 bottom sheets. Not affiliated with the Morphe project.
 
-Current release: **v0.4.70**
+Current release: **v0.4.71**
 
 <p align="center">
   <a href="https://morphe.software/add-source?github=abhi0-tech/kraken-liquidglass&amp;name=Kraken%20Liquid%20Glass">
@@ -75,7 +75,7 @@ applying one still requires re-patching and reinstalling the app.
 - Native layout, content, hit targets, and dismissal are untouched; only the
   neutral background plate is replaced. Comments are deliberately excluded and keep
   their native rendering, as do the Android system chooser and other apps.
-- Menus have their own blur, opacity, and refraction controls, independent of the
+- Subscriptions overflow menus retain their native feed theme and fixed glass\n  viewport while their list scrolls, including upcoming/live video menus.\n- Menus have their own blur, opacity, and refraction controls, independent of the
   navbar.
 
 ### Settings
@@ -108,7 +108,7 @@ button. Shape, spacing and detailed optical controls are grouped under Advanced
 appearance. The navbar preview pans across a high-contrast test card and uses
 the current native account avatar when available. Tab hover uses actual native
 selected and unselected artwork when exposed by the app or previously observed;
-navigation still occurs only on release. Reset all restores defaults without
+navigation still occurs only on release, after the lens crosses 65% of the\ndistance to the next tab's centre. Reset all restores defaults without
 disabling Liquid Glass.
 
 ## How it works

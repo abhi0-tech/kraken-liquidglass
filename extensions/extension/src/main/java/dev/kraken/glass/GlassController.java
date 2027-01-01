@@ -159,6 +159,17 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     private WeakReference<View> pendingTab=new WeakReference<>(null);
     private long nextSheetCheck,nextClearance;
     private int hostWidth,hostHeight;
+    // Only anchored popups on the Subscriptions feed need the locked-polarity
+    // path. Ask the real pivot selection instead of guessing from feed views.
+    static boolean subscriptionsActive(View decor){
+        for(WeakReference<GlassController> ref:INSTANCES.values()){
+            GlassController c=ref.get();
+            if(c==null||!c.bar.isAttachedToWindow()||c.bar.getRootView()!=decor)continue;
+            ViewGroup group=c.tabs();View tab=c.selectedTab();
+            if(group!=null&&tab!=null&&"subscriptions".equals(c.tabRole(tab,group.indexOfChild(tab),group.getChildCount())))return true;
+        }
+        return false;
+    }
     static void refreshAll() {
         for(WeakReference<GlassController> ref:INSTANCES.values()){
             GlassController c=ref.get();
@@ -225,6 +236,12 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         if(tap)tickTab();
         View from=selectedTab();View last=null;
         for(int i=group.getChildCount()-1;i>=0;i--)if(group.getChildAt(i).isShown()){last=group.getChildAt(i);break;}
+        // A drag that does not cross the new latch threshold returns to the
+        // current tab; do not trigger YouTube's native reselect/refresh action.
+        if(!tap&&from==target){
+            pendingTab.clear();dragWindowX=Float.NaN;selectionPulse=SystemClock.uptimeMillis();
+            bar.postInvalidateOnAnimation();return;
+        }
         rect(target,tmp);dragWindowX=tmp.centerX();selectionPulse=SystemClock.uptimeMillis();
         final float destination=dragWindowX;
         boolean profileHandoff=from!=target&&(from==last||target==last);
@@ -337,15 +354,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                         dragging=true;shieldMoved=true;
                     }
                     if(dragging){
-                        dragWindowX=dragAnchor+x-shieldDownX;int index=nearestTab(dragWindowX);
-                        if(index>=0&&lastDragTab>=0&&index!=lastDragTab){
-                            ViewGroup group=tabs();
-                            if(group!=null&&lastDragTab<group.getChildCount()){
-                                rect(group.getChildAt(lastDragTab),tmp);float prev=tmp.centerX();
-                                rect(group.getChildAt(index),tmp);
-                                if(Math.abs(dragWindowX-prev)-Math.abs(dragWindowX-tmp.centerX())<1.5f*density)index=lastDragTab;
-                            }
-                        }
+                        dragWindowX=dragAnchor+x-shieldDownX;int index=dragTarget(dragWindowX,lastDragTab);
                         if(index>=0&&index!=lastDragTab){lastDragTab=index;ticked=new WeakReference<>(tabs().getChildAt(index));tickTab();}
                     }
                 }
@@ -650,6 +659,23 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(d<distance){distance=d;best=i;}
         }
         return best;
+    }
+    // Keep the optical lens tracking the finger, but latch only after travelling
+    // 65% between adjacent centres. The reverse threshold has its own hysteresis.
+    // Walk visible/enabled slots so a fast swipe can still cross several tabs.
+    private int dragTarget(float x,int current){
+        ViewGroup group=tabs();
+        if(group==null||current<0||current>=group.getChildCount())return nearestTab(x);
+        rect(group.getChildAt(current),tmp);float center=tmp.centerX();
+        int direction=x>=center?1:-1;
+        for(int i=current+direction;i>=0&&i<group.getChildCount();i+=direction){
+            View next=group.getChildAt(i);
+            if(next.getVisibility()!=View.VISIBLE||next.getWidth()==0||!next.isEnabled())continue;
+            rect(next,tmp);float nextCenter=tmp.centerX();
+            if(!TabDragThreshold.crossed(x,center,nextCenter))break;
+            current=i;center=nextCenter;
+        }
+        return current;
     }
     private View selectedTab(){
         ViewGroup t=tabs();if(t==null)return null;

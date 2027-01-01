@@ -42,7 +42,7 @@ final class NavbarPreview {
     private int w,h,count=5;
     private long lastFrame,pulseElapsed=400;
     private boolean pressed,dragging;
-    private float downX;
+    private float downX,dragAnchor;
     NavbarPreview(View host,boolean dark){
         this.host=host;this.dark=dark;
         refreshNativeArtwork();
@@ -71,6 +71,15 @@ final class NavbarPreview {
         for(int i=0;i<count;i++){float d=Math.abs(slot(i)-x);if(d<best){best=d;index=i;}}
         return index;
     }
+    private int dragTarget(float x,int current){
+        if(current<0||current>=count)return nearest(x);
+        int direction=x>=slot(current)?1:-1;
+        for(int i=current+direction;i>=0&&i<count;i+=direction){
+            if(!TabDragThreshold.crossed(x,slot(current),slot(i)))break;
+            current=i;
+        }
+        return current;
+    }
     boolean touch(MotionEvent event){
         if(bar.isEmpty())return false;
         float x=event.getX()/ratio,y=event.getY()/ratio;
@@ -78,13 +87,13 @@ final class NavbarPreview {
             case MotionEvent.ACTION_DOWN:
                 if(!bar.contains(x,y)&&!pill.contains(x,y))return false;
                 interacted=true;pressed=true;dragging=false;downX=x;
-                hovered=nearest(x);dragX=slot(hovered);
+                hovered=nearest(x);dragAnchor=slot(hovered);dragX=dragAnchor;
                 host.getParent().requestDisallowInterceptTouchEvent(true);break;
             case MotionEvent.ACTION_MOVE:
                 if(!pressed)return false;
                 if(KrakenSettings.slide()&&(dragging||Math.abs(x-downX)>3*density)){
-                    dragging=true;dragX=clamp(x,bar.left,bar.right);
-                    int next=nearest(dragX);if(next!=hovered){hovered=next;tick();}
+                    dragging=true;dragX=clamp(dragAnchor+x-downX,bar.left,bar.right);
+                    int next=dragTarget(dragX,hovered);if(next!=hovered){hovered=next;tick();}
                 }break;
             case MotionEvent.ACTION_UP:
                 if(!pressed)return false;
