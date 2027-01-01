@@ -73,7 +73,7 @@ final class GlassShader {
         "  float2 pe=capsule(p,pill);\n" +
         "  float pa=clamp(0.5-pe.x,0.0,1.0);\n" +
         "  if(pa>0.0) {\n" +
-        "   if(frost>0.5) { half3 fc=mix(underAt(p),mix(half3(0.85),half3(0.38),half(dark)),half(0.55)); fc=rimLight(fc,p,pill,pe,0.34); return half4(fc*half(pa),half(pa))+outColor*half(1.0-pa); }\n" +
+        "   if(frost>0.5) { half3 fc=mix(underAt(p),mix(half3(0.85),half3(0.38),half(dark)),half(0.55)); fc=mix(fc,rimLight(fc,p,pill,pe,0.34),half(0.56)); return half4(fc*half(pa),half(pa))+outColor*half(1.0-pa); }\n" +
         "   float2 n=normalAt(p,pill);\n" +
         "   float x=clamp(-pe.x/max(pe.y*(0.66+0.30*lift),1.0),0.0,1.0);\n" +
         "   float profile=mix(1.0-sqrt(max(0.0,x*(2.0-x))),pow(1.0-x,3.0),0.65+0.15*lift); float bend=pe.y*(0.10+0.55*lift)*strengthScale*profile;\n" +
@@ -81,8 +81,8 @@ final class GlassShader {
         "   float2 delta=n*min(5.0,bend*(0.08+0.12*lift))*chromatic;\n" +
         "   half3 pc=underAt(q); if(chromatic>0.5) pc=mix(pc,half3(underAt(q+delta).r,pc.g,underAt(q-delta).b),half(0.65));\n" +
         "   pc=mix(pc,half3(1.0),half(0.030+0.015*lift+0.060*(1.0-dark))); pc=mix(pc,half3(0.015,0.015,0.02),half((1.0-min(lift*1.15,1.0))*dark*0.34));\n" +
-        "   float2 be=capsule(q,bounds); float barEdge=clamp(1.0-abs(be.x)/max(3.5,pe.y*0.05),0.0,1.0); float barBody=clamp(0.5-be.x,0.0,1.0); pc=mix(pc,mix(half3(0.10,0.11,0.13),half3(0.92,0.93,0.95),half(1.0-dark)),half(barBody*lift*0.16)); pc=mix(pc,half3(0.96,0.97,1.0),half(barEdge*(0.40+0.55*lift))); pc=rimLight(pc,p,pill,pe,0.58+0.48*lift);\n" +
-        "   float ring=clamp(1.0-abs(pe.x+pe.y*0.105)/max(pe.y*0.12,1.0),0.0,1.0); float directional=abs(n.y)*0.65+0.35; pc=mix(pc,half3(0.96,0.97,1.0),half(ring*directional*(0.08+0.16*lift)));\n" +
+        "   float2 be=capsule(q,bounds); float barEdge=clamp(1.0-abs(be.x)/max(3.5,pe.y*0.05),0.0,1.0); float barBody=clamp(0.5-be.x,0.0,1.0); pc=mix(pc,mix(half3(0.10,0.11,0.13),half3(0.92,0.93,0.95),half(1.0-dark)),half(barBody*lift*0.16)); pc=mix(pc,half3(0.96,0.97,1.0),half(barEdge*(0.18+0.27*lift))); pc=mix(pc,rimLight(pc,p,pill,pe,0.58+0.48*lift),half(0.43+0.07*lift));\n" +
+        "   float ring=clamp(1.0-abs(pe.x+pe.y*0.105)/max(pe.y*0.12,1.0),0.0,1.0); float directional=abs(n.y)*0.65+0.35; pc=mix(pc,half3(0.96,0.97,1.0),half(ring*directional*(0.025+0.055*lift)));\n" +
         "   outColor=half4(pc*half(pa),half(pa))+outColor*half(1.0-pa);\n" +
         "  }\n" +
         " }\n" +

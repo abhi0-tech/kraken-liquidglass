@@ -5,7 +5,7 @@ bottom navigation bar with a floating liquid-glass capsule — real backdrop ref
 an elastic selection lens you can drag across tabs, and matching glass menus and
 bottom sheets. Not affiliated with the Morphe project.
 
-Current release: **v0.4.69**
+Current release: **v0.4.70**
 
 <p align="center">
   <a href="https://morphe.software/add-source?github=abhi0-tech/kraken-liquidglass&amp;name=Kraken%20Liquid%20Glass">
@@ -96,14 +96,20 @@ without re-patching.
 | Chromatic aberration | on | — |
 | Icon contrast glow | on | — |
 | Adaptive navbar tint | 18% | 0–35% |
-| Blur navbar backdrop | off | — |
-| Navbar blur amount | 4 px | 1–20 px |
+| Background blur | Off (0 px) | 0–20 px |
 | Enable glass menus | on | — |
 | Menu blur | 3 px | 0–32 px |
 | Menu surface opacity | 30% | 20–85% |
 | Menu refraction | 100% | 0–100% |
 
-A reset option restores defaults without disabling Liquid Glass.
+Sliders snap with a light haptic tick at their default and the value saved when the
+page opened; tap either anchor to restore it. Each setting has its own reset
+button. Shape, spacing and detailed optical controls are grouped under Advanced
+appearance. The navbar preview pans across a high-contrast test card and uses
+the current native account avatar when available. Tab hover uses actual native
+selected and unselected artwork when exposed by the app or previously observed;
+navigation still occurs only on release. Reset all restores defaults without
+disabling Liquid Glass.
 
 ## How it works
 

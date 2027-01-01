@@ -224,6 +224,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         page.setOnPreferenceClickListener(p->{
             // PreferenceScreen opens a separate native dialog. Apply real system-bar insets
             // to that window, rather than to the outer Morphe settings activity.
+            refreshSavedAnchors(page);
             activity.getWindow().getDecorView().post(()->insetPage(page,activity));
             activity.getWindow().getDecorView().postDelayed(()->insetPage(page,activity),100);
             return false;
@@ -266,7 +267,10 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         if(content instanceof android.widget.FrameLayout){
             android.widget.FrameLayout frame=(android.widget.FrameLayout)content;
             int height=dp(activity,56);
-            int previewHeight=android.os.Build.VERSION.SDK_INT>=33?
+            boolean showPreview="kraken_section_navigation".equals(page.getKey())
+                ||"kraken_section_optics".equals(page.getKey())||"kraken_section_advanced".equals(page.getKey())
+                ||"kraken_section_menus".equals(page.getKey());
+            int previewHeight=showPreview&&android.os.Build.VERSION.SDK_INT>=33?
                 Math.min(dp(activity,126),activity.getResources().getDisplayMetrics().heightPixels/5):0;
             for(int i=0;i<frame.getChildCount();i++){
                 View child=frame.getChildAt(i);
@@ -290,6 +294,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
             title.setPaddingRelative(dp(activity,10),0,0,0);
             header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
             if(previewHeight>0){
+                if(!"kraken_section_menus".equals(page.getKey()))GlassController.refreshPreviewForSettings();
                 Preview preview=new Preview(activity,"kraken_section_menus".equals(page.getKey()));
                 android.widget.FrameLayout.LayoutParams pl=new android.widget.FrameLayout.LayoutParams(-1,previewHeight-dp(activity,8));
                 pl.setMargins(dp(activity,16),height,dp(activity,16),0);
@@ -324,6 +329,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         PreferenceScreen child=parent.getPreferenceManager().createPreferenceScreen(a);
         child.setIcon("optics".equals(key)?new GlassIcon(a):new Mark(a,key));child.setKey("kraken_section_"+key);child.setTitle(title);child.setSummary(summary);parent.addPreference(child);
         child.setOnPreferenceClickListener(p->{
+            refreshSavedAnchors(child);
             View decor=a.getWindow().getDecorView();
             decor.post(()->insetPage(child,a));decor.postDelayed(()->insetPage(child,a),120);return false;
         });
@@ -336,35 +342,38 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         master.setSummary("Turn the Kraken glass navbar and menus on or off");
 
         PreferenceScreen navigation=subpage(page,a,"navigation","Navigation bar",
-            "Bar size, icon size, spacing, labels and gestures");
-        PreferenceCategory shape=category(navigation,a,"Bar shape");
+            "Make the bar and icons fit your screen");
+        PreferenceCategory shape=category(navigation,a,"Size and position");
         slider(shape,a,"Bar height","%",75,100,"size",88);
         slider(shape,a,"Bar width","%",80,100,"width",92);
         slider(shape,a,"Distance from bottom"," dp",0,40,"gap",10);
-        slider(shape,a,"Corner roundness","%",30,100,"rounding",100);
         PreferenceCategory icons=category(navigation,a,"Icons");
         slider(icons,a,"Icon size","%",80,150,"icon_size",110);
-        slider(icons,a,"Icon spacing","%",70,110,"icon_spacing",100);
         toggle(icons,a,"Show icon labels","icon_labels",true)
             .setSummary("Home, Shorts, Subscriptions and other names under the icons");
         PreferenceCategory gesture=category(navigation,a,"Gestures");
         toggle(gesture,a,"Slide to change tabs","slide",true)
-            .setSummary("Hold and drag the enlarged pill across tabs");
+            .setSummary("Drag over icons to switch tabs when you release");
 
-        PreferenceScreen optics=subpage(page,a,"optics","Glass effect",
-            "Refraction, rim light and icon readability");
-        PreferenceCategory lens=category(optics,a,"Pill and refraction");
-        slider(lens,a,"Refraction strength","%",0,100,"strength",100);
-        slider(lens,a,"Pill enlargement","%",100,220,"pill_enlarge",130);
-        toggle(lens,a,"Colour split at edges","chromatic",true)
-            .setSummary("Rainbow fringe where the glass curves, like real liquid glass");
-        toggle(lens,a,"Icon contrast glow","glow",true)
-            .setSummary("Soft halo so icons stay readable over bright content");
-        PreferenceCategory backdrop=category(optics,a,"Behind the bar");
-        slider(backdrop,a,"Navbar tint","%",0,35,"navbar_tint",18);
-        SwitchPreference blur=toggle(backdrop,a,"Blur behind navbar","blur",false);
-        blur.setSummary("Frost the content showing through the bar");
-        SliderPreference amount=slider(backdrop,a,"Blur amount"," px",1,20,"blur_amount",4);
+        PreferenceScreen optics=subpage(page,a,"optics","Glass appearance",
+            "Choose how clear, tinted or frosted the glass looks");
+        PreferenceCategory lens=category(optics,a,"Look and feel");
+        slider(lens,a,"Glass distortion","%",0,100,"strength",100);
+        slider(lens,a,"Glass tint","%",0,35,"navbar_tint",18);
+        // One control replaces the old blur switch + amount, retaining both
+        // stored keys for existing backups and the live renderer.
+        slider(lens,a,"Background blur"," px",0,20,"navbar_blur",0);
+        PreferenceScreen advanced=subpage(optics,a,"advanced","Advanced appearance",
+            "Optional fine-tuning of shape, spacing and optical details");
+        PreferenceCategory fineShape=category(advanced,a,"Shape");
+        slider(fineShape,a,"Corner roundness","%",30,100,"rounding",100);
+        slider(fineShape,a,"Icon spacing","%",70,110,"icon_spacing",100);
+        slider(fineShape,a,"Selected bubble size","%",100,220,"pill_enlarge",130);
+        PreferenceCategory details=category(advanced,a,"Details");
+        toggle(details,a,"Colour at glass edges","chromatic",true)
+            .setSummary("Subtle rainbow highlights where the glass bends");
+        toggle(details,a,"Improve icon contrast","glow",true)
+            .setSummary("Soft outline keeps icons readable over bright content");
 
         PreferenceScreen menus=subpage(page,a,"menus","Menus and popups",
             "Glass for video options, share sheets and dialogs");
@@ -372,8 +381,8 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         panels.setSummary("Apply liquid glass to supported menus and sheets");
         PreferenceCategory menuOptics=category(menus,a,"Menu appearance");
         slider(menuOptics,a,"Menu blur"," px",0,32,"menu_blur_px",3);
-        slider(menuOptics,a,"Menu opacity","%",20,85,"menu_opacity",30);
-        slider(menuOptics,a,"Menu refraction","%",0,100,"menu_strength",100);
+        slider(menuOptics,a,"Menu tint","%",20,85,"menu_opacity",30);
+        slider(menuOptics,a,"Menu glass distortion","%",0,100,"menu_strength",100);
 
         PreferenceScreen backup=subpage(page,a,"backup","Backup and restore",
             "Save or restore all Kraken settings");
@@ -410,9 +419,8 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         toggle(backup,a,"Auto-backup on app start","auto_backup",false)
             .setSummary("Every time YouTube starts, save a fresh backup and delete the older one");
 
-        Runnable update=()->{navigation.setEnabled(enabled());optics.setEnabled(enabled());menus.setEnabled(enabled());amount.setEnabled(enabled()&&blur());menuOptics.setEnabled(enabled()&&panels());};
+        Runnable update=()->{menuOptics.setEnabled(panels());};
         master.setOnPreferenceChangeListener((p,v)->{set("enabled",(Boolean)v);update.run();return true;});
-        blur.setOnPreferenceChangeListener((p,v)->{set("blur",(Boolean)v);update.run();return true;});
         panels.setOnPreferenceChangeListener((p,v)->{set("panels",(Boolean)v);update.run();return true;});
         update.run();
 
@@ -428,7 +436,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
                 }).show();return true;
         });maintenance.addPreference(reset);
         PreferenceCategory about=category(page,a,"About");
-        Preference version=new Preference(a);version.setTitle("Version");version.setSummary("0.4.69");
+        Preference version=new Preference(a);version.setTitle("Version");version.setSummary("0.4.70");
         version.setIcon(new GlassIcon(a));version.setSelectable(false);about.addPreference(version);
         Preference github=new Preference(a);github.setTitle("GitHub");github.setIcon(new Mark(a,"link"));
         github.setSummary("Source code and releases");
@@ -443,7 +451,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         PreferenceCategory category=new PreferenceCategory(c);category.setTitle(title);screen.addPreference(category);return category;
     }
     private static SwitchPreference toggle(android.preference.PreferenceGroup group,Context c,String title,String key,boolean fallback){
-        SwitchPreference p=new SwitchPreference(c);p.setTitle(title);p.setKey("kraken_"+key);p.setPersistent(false);
+        SwitchPreference p=new ResetSwitchPreference(c,key,fallback);p.setTitle(title);p.setKey("kraken_"+key);p.setPersistent(false);
         p.setIcon(new Mark(c,key));p.setChecked(bool(key,fallback));
         p.setOnPreferenceChangeListener((pref,v)->{set(key,(Boolean)v);return true;});
         group.addPreference(p);return p;
@@ -451,32 +459,187 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
     private static SliderPreference slider(android.preference.PreferenceGroup group,Context c,String title,String unit,int min,int max,String key,int fallback){
         SliderPreference p=new SliderPreference(c,title,unit,min,max,key,fallback);group.addPreference(p);return p;
     }
+    /** The saved anchor is the value when this settings page was opened. */
+    private static void refreshSavedAnchors(android.preference.PreferenceGroup group){
+        for(int i=0;i<group.getPreferenceCount();i++){
+            Preference p=group.getPreference(i);
+            if(p instanceof SliderPreference)((SliderPreference)p).rememberSaved();
+            else if(p instanceof ResetSwitchPreference)((ResetSwitchPreference)p).rememberSaved();
+            else if(p instanceof android.preference.PreferenceGroup&&!(p instanceof PreferenceScreen))
+                refreshSavedAnchors((android.preference.PreferenceGroup)p);
+        }
+    }
+    private static void tick(View v){v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);}
+    private static android.widget.ImageButton resetButton(Context c,String description){
+        android.widget.ImageButton b=new android.widget.ImageButton(c);
+        b.setImageDrawable(new Mark(c,"reset"));b.setContentDescription(description);
+        b.setFocusable(false);
+        android.util.TypedValue ripple=new android.util.TypedValue();
+        if(c.getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless,ripple,true)&&ripple.resourceId!=0)
+            b.setBackgroundResource(ripple.resourceId);
+        b.setPadding(dp(c,9),dp(c,9),dp(c,9),dp(c,9));
+        return b;
+    }
+    private static final class ResetSwitchPreference extends SwitchPreference{
+        final String setting;final boolean fallback;boolean saved;
+        private java.lang.ref.WeakReference<View> row=new java.lang.ref.WeakReference<>(null);
+        ResetSwitchPreference(Context c,String setting,boolean fallback){
+            super(c);this.setting=setting;this.fallback=fallback;rememberSaved();
+        }
+        void rememberSaved(){boolean value=bool(setting,fallback);if(saved!=value){saved=value;notifyChanged();}}
+        @Override protected void onClick(){
+            boolean old=isChecked();super.onClick();
+            View v=row.get();if(v!=null&&old!=isChecked())tick(v);
+        }
+        @Override protected void onBindView(View v){
+            super.onBindView(v);row=new java.lang.ref.WeakReference<>(v);
+            View summary=v.findViewById(android.R.id.summary);
+            if(summary instanceof TextView){
+                CharSequence original=getSummary();
+                ((TextView)summary).setText((original==null||original.length()==0?"":original+"\n")
+                    +"Default: "+(fallback?"On":"Off")+" · Saved: "+(saved?"On":"Off"));
+                summary.setVisibility(View.VISIBLE);
+            }
+            View frame=v.findViewById(android.R.id.widget_frame);
+            if(!(frame instanceof ViewGroup))return;
+            LinearLayout widgets;
+            if(frame instanceof LinearLayout)widgets=(LinearLayout)frame;
+            else{
+                ViewGroup container=(ViewGroup)frame;
+                widgets=container.findViewWithTag("kraken_switch_widgets");
+                if(widgets==null){
+                    widgets=new LinearLayout(getContext());widgets.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                    widgets.setTag("kraken_switch_widgets");
+                    while(container.getChildCount()>0){
+                        View child=container.getChildAt(0);container.removeViewAt(0);widgets.addView(child);
+                    }
+                    container.addView(widgets);
+                }
+            }
+            final String tag="kraken_switch_reset";
+            android.widget.ImageButton reset=widgets.findViewWithTag(tag);
+            if(reset==null){
+                reset=resetButton(getContext(),"Reset "+getTitle());reset.setTag(tag);
+                widgets.addView(reset,0,new LinearLayout.LayoutParams(dp(getContext(),42),dp(getContext(),42)));
+            }
+            reset.setContentDescription("Reset "+getTitle()+" to "+(fallback?"On":"Off")+". Hold to restore saved value.");
+            reset.setEnabled(isEnabled()&&(isChecked()!=fallback||isChecked()!=saved));
+            reset.setAlpha(reset.isEnabled()?1f:.35f);
+            reset.setOnClickListener(b->{
+                if(isChecked()!=fallback&&callChangeListener(fallback)){setChecked(fallback);tick(b);notifyChanged();}
+            });
+            reset.setOnLongClickListener(b->{
+                if(isChecked()!=saved&&callChangeListener(saved)){setChecked(saved);tick(b);notifyChanged();}
+                return true;
+            });
+        }
+    }
+    /** Small markers below the track show the two magnetic values. */
+    private static final class AnchorSeekBar extends SeekBar{
+        final Paint marks=new Paint(Paint.ANTI_ALIAS_FLAG);
+        int defaultAnchor,savedAnchor;
+        AnchorSeekBar(Context c){super(c);marks.setColor(new TextView(c).getCurrentTextColor());}
+        void anchors(int defaults,int saved){defaultAnchor=defaults;savedAnchor=saved;invalidate();}
+        @Override protected synchronized void onDraw(Canvas canvas){
+            super.onDraw(canvas);
+            if(getMax()<=0)return;
+            float left=getPaddingLeft(),right=getWidth()-getPaddingRight();
+            float y=getHeight()-dp(getContext(),5),radius=dp(getContext(),2);
+            for(int i=0;i<2;i++){
+                float at=(i==0?defaultAnchor:savedAnchor)/(float)getMax();
+                if(getLayoutDirection()==View.LAYOUT_DIRECTION_RTL)at=1-at;
+                marks.setAlpha(i==0?150:230);marks.setStyle(i==0?Paint.Style.STROKE:Paint.Style.FILL);
+                marks.setStrokeWidth(Math.max(1,dp(getContext(),1)));
+                canvas.drawCircle(left+(right-left)*at,y,radius,marks);
+            }
+        }
+    }
     private static final class SliderPreference extends Preference{
         final String title,unit,key;final int min,max,fallback;
+        int saved;
         SliderPreference(Context c,String title,String unit,int min,int max,String key,int fallback){
             super(c);this.title=title;this.unit=unit;this.min=min;this.max=max;this.key=key;this.fallback=fallback;
-            setKey("kraken_"+key);setPersistent(false);setSelectable(false);
+            setKey("kraken_"+key);setPersistent(false);setSelectable(false);rememberSaved();
+        }
+        private int read(){
+            int value="navbar_blur".equals(key)?(blur()?blurAmount():0):number(key,fallback);
+            return Math.max(min,Math.min(max,value));
+        }
+        void rememberSaved(){int value=read();if(saved!=value){saved=value;notifyChanged();}}
+        private String format(int value){
+            if(value==0&&("navbar_blur".equals(key)||"menu_blur_px".equals(key)))return "Off";
+            return value+unit;
+        }
+        private void write(int value){
+            if(read()==value)return;
+            if("navbar_blur".equals(key)){
+                SharedPreferences.Editor edit=prefs.edit().putBoolean("blur",value>0);
+                if(value>0)edit.putInt("blur_amount",value);
+                edit.apply();
+            }else prefs.edit().putInt(key,value).apply();
+            requireRestart();
         }
         @Override protected View onCreateView(ViewGroup parent){
             Context c=getContext();LinearLayout layout=new LinearLayout(c);layout.setOrientation(LinearLayout.VERTICAL);
-            layout.setPadding(dp(c,20),dp(c,9),dp(c,20),dp(c,5));
-            LinearLayout row=new LinearLayout(c);row.setOrientation(LinearLayout.HORIZONTAL);
-            TextView label=new TextView(c);label.setTextSize(15);label.setText(title);
-            row.addView(label,new LinearLayout.LayoutParams(0,dp(c,26),1));
-            TextView value=new TextView(c);value.setTextSize(14);value.setAlpha(0.75f);
-            row.addView(value,new LinearLayout.LayoutParams(-2,dp(c,26)));
-            layout.addView(row);SeekBar seek=new SeekBar(c);layout.addView(seek);return layout;
+            layout.setPadding(dp(c,20),dp(c,8),dp(c,16),dp(c,9));
+            LinearLayout row=new LinearLayout(c);row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            TextView label=new TextView(c);label.setTextSize(16);label.setText(title);
+            row.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+            TextView value=new TextView(c);value.setTextSize(15);value.setAlpha(.85f);
+            row.addView(value,new LinearLayout.LayoutParams(-2,-2));
+            row.addView(resetButton(c,"Reset "+title),new LinearLayout.LayoutParams(dp(c,44),dp(c,44)));
+            layout.addView(row);AnchorSeekBar seek=new AnchorSeekBar(c);layout.addView(seek,new LinearLayout.LayoutParams(-1,dp(c,40)));
+            LinearLayout anchors=new LinearLayout(c);anchors.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            TextView defaults=new TextView(c),savedText=new TextView(c);
+            for(TextView anchor:new TextView[]{defaults,savedText}){
+                anchor.setTextSize(12);anchor.setAlpha(.72f);anchor.setPadding(dp(c,9),dp(c,5),dp(c,9),dp(c,5));
+                anchor.setClickable(true);anchor.setFocusable(false);
+            }
+            anchors.addView(defaults,new LinearLayout.LayoutParams(0,-2,1));
+            savedText.setGravity(android.view.Gravity.END);anchors.addView(savedText,new LinearLayout.LayoutParams(0,-2,1));
+            layout.addView(anchors);return layout;
         }
         @Override protected void onBindView(View view){
             super.onBindView(view);
-            LinearLayout layout=(LinearLayout)view;LinearLayout row=(LinearLayout)layout.getChildAt(0);TextView label=(TextView)row.getChildAt(0);TextView valueText=(TextView)row.getChildAt(1);SeekBar seek=(SeekBar)layout.getChildAt(1);
-            int value=number(key,fallback);label.setText(title);valueText.setText(value+unit);
-            seek.setOnSeekBarChangeListener(null);seek.setMax(max-min);seek.setProgress(Math.max(0,Math.min(max-min,value-min)));
-            seek.setEnabled(isEnabled());label.setEnabled(isEnabled());valueText.setEnabled(isEnabled());
+            LinearLayout layout=(LinearLayout)view;LinearLayout row=(LinearLayout)layout.getChildAt(0);
+            TextView label=(TextView)row.getChildAt(0),valueText=(TextView)row.getChildAt(1);
+            android.widget.ImageButton reset=(android.widget.ImageButton)row.getChildAt(2);
+            AnchorSeekBar seek=(AnchorSeekBar)layout.getChildAt(1);LinearLayout anchors=(LinearLayout)layout.getChildAt(2);
+            TextView defaults=(TextView)anchors.getChildAt(0),savedText=(TextView)anchors.getChildAt(1);
+            label.setText(title);seek.setOnSeekBarChangeListener(null);seek.setMax(max-min);seek.setProgress(read()-min);
+            seek.setContentDescription(title);seek.anchors(fallback-min,saved-min);
+            defaults.setContentDescription("Reset "+title+" to default "+format(fallback));
+            savedText.setContentDescription("Restore "+title+" to the value when this page opened: "+format(saved));
+            defaults.setText("Default: "+format(fallback));savedText.setText("Saved: "+format(saved));
+            Runnable sync=()->{
+                int value=read();valueText.setText(format(value));reset.setEnabled(isEnabled()&&value!=fallback);
+                reset.setAlpha(reset.isEnabled()?1f:.35f);
+            };
+            sync.run();
+            for(View item:new View[]{seek,label,valueText,defaults,savedText})item.setEnabled(isEnabled());
+            java.util.function.IntConsumer jump=target->{
+                if(!isEnabled())return;
+                if(read()!=target){write(target);seek.setProgress(target-min);tick(seek);sync.run();changed();}
+            };
+            reset.setContentDescription("Reset "+title+" to "+format(fallback));
+            reset.setOnClickListener(v->jump.accept(fallback));defaults.setOnClickListener(v->jump.accept(fallback));
+            savedText.setOnClickListener(v->jump.accept(saved));
             seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-                public void onProgressChanged(SeekBar s,int p,boolean user){valueText.setText((p+min)+unit);if(user&&number(key,fallback)!=p+min){prefs.edit().putInt(key,p+min).apply();requireRestart();}}
-                public void onStartTrackingTouch(SeekBar s){}
-                public void onStopTrackingTouch(SeekBar s){changed();}
+                int lastSnap=Integer.MIN_VALUE;boolean tracking;
+                public void onProgressChanged(SeekBar s,int p,boolean user){
+                    if(!user)return;
+                    int raw=p+min,value=raw,anchor=Integer.MIN_VALUE;
+                    int tolerance=Math.max(1,Math.round((max-min)*.025f));
+                    int d0=Math.abs(raw-fallback),d1=Math.abs(raw-saved);
+                    if(Math.min(d0,d1)<=tolerance){anchor=d0<=d1?fallback:saved;value=anchor;}
+                    if(anchor!=Integer.MIN_VALUE&&anchor!=lastSnap)tick(s);
+                    lastSnap=anchor;
+                    if(value!=raw)s.setProgress(value-min);
+                    write(value);sync.run();
+                    if(!tracking)changed();
+                }
+                public void onStartTrackingTouch(SeekBar s){tracking=true;lastSnap=Integer.MIN_VALUE;}
+                public void onStopTrackingTouch(SeekBar s){tracking=false;lastSnap=Integer.MIN_VALUE;changed();}
             });
         }
     }
@@ -492,6 +655,11 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         PanelGlass.Frame scene;
         android.graphics.BitmapShader texture;
         int lastBlur=-1;
+        private android.graphics.Bitmap motionTile;
+        private Canvas motionCanvas;
+        private final Paint motionPaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+        private final android.graphics.Rect motionSource=new android.graphics.Rect(),motionTarget=new android.graphics.Rect();
+        private long motionStart;
         Preview(Context context,boolean menus){
             super(context);menu=menus;
             dark=android.graphics.Color.red(new TextView(context).getCurrentTextColor())>140;
@@ -510,8 +678,35 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         }
         @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
             if(w<2||h<2)return;
-            float scale=Math.min(1f,340f/w);
+            float scale=Math.min(1f,(menu?340f:660f)/w);
             android.graphics.Bitmap b=android.graphics.Bitmap.createBitmap(Math.round(w*scale),Math.max(1,Math.round(h*scale)),android.graphics.Bitmap.Config.ARGB_8888);
+            if(!menu){
+                // High-contrast moving test card: edges and colours cross the
+                // lens continuously so even small distortion changes are clear.
+                int bw=b.getWidth(),bh=b.getHeight();
+                motionTile=android.graphics.Bitmap.createBitmap(bw*2,bh,android.graphics.Bitmap.Config.ARGB_8888);
+                Canvas sample=new Canvas(motionTile);
+                paint.reset();paint.setAntiAlias(true);
+                paint.setShader(new android.graphics.LinearGradient(0,0,bw*2f,bh,
+                    new int[]{0xff071b31,0xff1742a2,0xffdb384e,0xfff7b844,0xff266b6d},null,android.graphics.Shader.TileMode.CLAMP));
+                sample.drawPaint(paint);paint.setShader(null);
+                float step=bh*.32f;
+                for(int i=0;i<12;i++){
+                    float x=i*bw/5f-bw*.12f;
+                    paint.setColor(new int[]{0xffefebe5,0xff17244c,0xfffd913c,0xff33b9a9}[i%4]);
+                    sample.save();sample.rotate(-22,x,bh*.55f);
+                    sample.drawRoundRect(x,bh*.04f,x+bw*.14f,bh*.96f,step*.23f,step*.23f,paint);
+                    paint.setColor(i%2==0?0xff121827:0xfff9f7ed);
+                    for(int j=0;j<3;j++)sample.drawRect(x+bw*.017f,bh*(.24f+.18f*j),x+bw*.12f,bh*(.28f+.18f*j),paint);
+                    sample.restore();
+                }
+                paint.setColor(0x99ffffff);paint.setStrokeWidth(Math.max(1.5f,bh*.009f));
+                for(float x=0;x<bw*2;x+=step)sample.drawLine(x,0,x+bh*.16f,bh,paint);
+                for(float y=step*.4f;y<bh;y+=step)sample.drawLine(0,y,bw*2,y,paint);
+                motionCanvas=new Canvas(b);motionTarget.set(0,0,bw,bh);
+                motionStart=android.os.SystemClock.uptimeMillis();
+                scene=new PanelGlass.Frame(b,0,0,w,h);lastBlur=-1;return;
+            }
             Canvas c=new Canvas(b);
             float x=b.getWidth(),y=b.getHeight();
             paint.reset();paint.setAntiAlias(true);
@@ -559,7 +754,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
             lens.setFloatUniform("radius",18*u);lens.setFloatUniform("opacity",menuOpacity()/100f);
             paint.setShader(lens);paint.setColor(0xffffffff);
             c.translate(w*.14f,h*.1f);
-            if(enabled()&&panels())c.drawRect(0,0,w*.72f,h*.8f,paint);
+            if(panels())c.drawRect(0,0,w*.72f,h*.8f,paint);
             else{
                 paint.setShader(null);paint.setColor(dark?0xff181818:0xfffafafa);
                 c.drawRoundRect(0,0,w*.72f,h*.8f,16*u,16*u,paint);
@@ -573,6 +768,17 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         @Override protected void onDraw(Canvas c){
             if(scene==null)return;
             float w=getWidth(),h=getHeight(),u=Math.min(h/114f,w/310f);
+            if(navbar!=null&&motionTile!=null&&motionCanvas!=null){
+                android.os.PowerManager power=(android.os.PowerManager)getContext().getSystemService(Context.POWER_SERVICE);
+                boolean animate=power==null||!power.isPowerSaveMode();
+                int span=motionTile.getWidth()-scene.bitmap.getWidth();
+                long elapsed=android.os.SystemClock.uptimeMillis()-motionStart;
+                float phase=animate?(elapsed%10000L)/10000f:0f;
+                int offset=Math.round(span*(.5f-.5f*(float)Math.cos(phase*2*Math.PI)));
+                motionSource.set(offset,0,offset+scene.bitmap.getWidth(),scene.bitmap.getHeight());
+                motionCanvas.drawBitmap(motionTile,motionSource,motionTarget,motionPaint);
+                if(animate&&isAttachedToWindow()&&isShown()&&getWindowVisibility()==View.VISIBLE)postInvalidateDelayed(40);
+            }
             paint.reset();paint.setAntiAlias(true);paint.setFilterBitmap(true);
             c.drawBitmap(scene.bitmap,null,new RectF(0,0,w,h),paint);
             if(navbar!=null){

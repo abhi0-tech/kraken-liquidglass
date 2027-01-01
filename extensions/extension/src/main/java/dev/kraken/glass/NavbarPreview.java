@@ -20,7 +20,8 @@ final class NavbarPreview {
     private static final String[] NAMES={"Home","Shorts","Subscriptions","Notifications","You"};
     private final View host;
     private final boolean dark;
-    private final NavbarVisuals.Snapshot nativeArt;
+    private NavbarVisuals.Snapshot nativeArt;
+    private Bitmap accountAvatar;
     private final RenderNode scene=new RenderNode("PreviewScene"),base=new RenderNode("PreviewBase"),
         lens=new RenderNode("PreviewLens");
     private final RuntimeShader baseShader=new RuntimeShader(GlassShader.BAR_LAYER),
@@ -35,7 +36,8 @@ final class NavbarPreview {
     private BitmapShader glyphTexture;
     private int glyphKey;
     private boolean glyphReady;
-    private int selected;
+    private int selected,hovered=-1;
+    private boolean interacted;
     private float density,scale,ratio=1,dragX=Float.NaN;
     private int w,h,count=5;
     private long lastFrame,pulseElapsed=400;
@@ -43,11 +45,21 @@ final class NavbarPreview {
     private float downX;
     NavbarPreview(View host,boolean dark){
         this.host=host;this.dark=dark;
-        NavbarVisuals.Snapshot snapshot=GlassController.previewSnapshot;
-        nativeArt=snapshot!=null&&snapshot.dark==dark&&snapshot.valid()?snapshot:null;
-        if(nativeArt!=null){count=nativeArt.tabs.length;selected=nativeArt.selected;}
+        refreshNativeArtwork();
         host.setClickable(true);
     }
+    private void refreshNativeArtwork(){
+        NavbarVisuals.Snapshot latest=GlassController.previewSnapshot;
+        accountAvatar=latest!=null?latest.avatar:null;
+        NavbarVisuals.Snapshot matching=latest!=null&&latest.dark==dark&&latest.valid()?latest:null;
+        if(matching==nativeArt)return;
+        nativeArt=matching;
+        count=matching!=null?matching.tabs.length:5;
+        selected=matching!=null&&!interacted?matching.selected:Math.max(0,Math.min(count-1,selected));
+        glyphReady=false;
+    }
+    private int visualSelected(){return pressed&&hovered>=0?hovered:selected;}
+    private void tick(){host.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);}
     void changed(String key){
         if("strength".equals(key)||"chromatic".equals(key)||"pill_enlarge".equals(key))
             pulseElapsed=0;
@@ -65,20 +77,22 @@ final class NavbarPreview {
         switch(event.getActionMasked()){
             case MotionEvent.ACTION_DOWN:
                 if(!bar.contains(x,y)&&!pill.contains(x,y))return false;
-                pressed=true;dragging=false;downX=x;dragX=Float.NaN;
+                interacted=true;pressed=true;dragging=false;downX=x;
+                hovered=nearest(x);dragX=slot(hovered);
                 host.getParent().requestDisallowInterceptTouchEvent(true);break;
             case MotionEvent.ACTION_MOVE:
                 if(!pressed)return false;
                 if(KrakenSettings.slide()&&(dragging||Math.abs(x-downX)>3*density)){
                     dragging=true;dragX=clamp(x,bar.left,bar.right);
+                    int next=nearest(dragX);if(next!=hovered){hovered=next;tick();}
                 }break;
             case MotionEvent.ACTION_UP:
                 if(!pressed)return false;
-                selected=nearest(dragging?dragX:x);pulseElapsed=0;
-                pressed=false;dragging=false;dragX=Float.NaN;
+                selected=hovered>=0?hovered:nearest(x);pulseElapsed=0;if(!dragging)tick();
+                pressed=false;dragging=false;dragX=Float.NaN;hovered=-1;
                 host.getParent().requestDisallowInterceptTouchEvent(false);host.performClick();break;
             case MotionEvent.ACTION_CANCEL:
-                pressed=false;dragging=false;dragX=Float.NaN;pulseElapsed=400;
+                pressed=false;dragging=false;dragX=Float.NaN;hovered=-1;pulseElapsed=400;
                 host.getParent().requestDisallowInterceptTouchEvent(false);break;
             default:return pressed;
         }
@@ -89,6 +103,7 @@ final class NavbarPreview {
         // Render in the real navbar's physical pixel coordinate system, then
         // fit the result into the settings card. Pixel blur and dispersion keep
         // precisely the same relative size on devices with different densities.
+        refreshNativeArtwork();
         boolean captured=nativeArt!=null&&nativeArt.valid();
         float screen=captured?nativeArt.screenWidth:host.getResources().getDisplayMetrics().widthPixels;
         density=captured?nativeArt.density:host.getResources().getDisplayMetrics().density;
@@ -171,8 +186,10 @@ final class NavbarPreview {
 
     /** Cache only the isolated icon row, invalidating when its actual appearance changes. */
     private void prepareGlyphs(boolean captured,float sx,float sy,float cy){
-        int key=java.util.Objects.hash(w,h,count,selected,cy,sx,sy,bar.left,bar.right,bar.height(),
-            density,scale,KrakenSettings.iconSize(),KrakenSettings.iconLabels(),KrakenSettings.iconSpacing(),captured);
+        int active=visualSelected();
+        int key=java.util.Objects.hash(w,h,count,active,cy,sx,sy,bar.left,bar.right,bar.height(),
+            density,scale,KrakenSettings.iconSize(),KrakenSettings.iconLabels(),KrakenSettings.iconSpacing(),captured,
+            NativeTabArt.revision,System.identityHashCode(nativeArt),System.identityHashCode(accountAvatar));
         if(glyphReady&&glyphKey==key)return;
         if(glyphBitmap==null||glyphBitmap.getWidth()!=w||glyphBitmap.getHeight()!=h){
             glyphBitmap=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
@@ -181,17 +198,21 @@ final class NavbarPreview {
         Canvas ic=new Canvas(glyphBitmap);
         for(int i=0;i<count;i++){
             float x=slot(i);
-            NavbarVisuals.Tab tab=captured?nativeArt.tabs[i]:null;
+            NavbarVisuals.Tab current=captured?nativeArt.tabs[i]:null;
+            // Account artwork always comes from the latest native account tab;
+            // never reuse a selected-state cache from a different account.
+            NavbarVisuals.Tab alternate=current!=null?NativeTabArt.variant(current.key,i==active):null;
+            final NavbarVisuals.Tab tab=alternate!=null?alternate:current;
             if(tab!=null&&tab.hasArtwork()){
+                float ax=current.artwork.width>0&&tab.artwork.width>0?sx*current.artwork.width/tab.artwork.width:sx;
+                float ay=current.artwork.height>0&&tab.artwork.height>0?sy*current.artwork.height/tab.artwork.height:sy;
                 int saved=ic.save();
                 try{
-                    ic.translate(x,cy);ic.scale(sx,sy);
+                    ic.translate(x,cy);ic.scale(ax,ay);
                     NavbarVisuals.drawArtwork(ic,tab.artwork,0,0,KrakenSettings.iconLabels(),
                         KrakenSettings.iconSize()/100f,artCanvas->artCanvas.drawBitmap(tab.bitmap,0,0,glyphPaint));
                 }finally{ic.restoreToCount(saved);}
-                // A second, post-transform check catches misaligned/cropped art
-                // even if the original tab bitmap contained visible pixels.
-                if(!hasRenderedIcon(x,cy,tab,sy))fallbackIcon(ic,i,x,cy);
+                if(!hasRenderedIcon(x,cy,tab,ay))fallbackIcon(ic,i,x,cy);
             }else fallbackIcon(ic,i,x,cy);
         }
         glyphTexture=new BitmapShader(glyphBitmap,Shader.TileMode.DECAL,Shader.TileMode.DECAL);
@@ -250,28 +271,42 @@ final class NavbarPreview {
         paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.9f);
         paint.setStrokeJoin(Paint.Join.ROUND);paint.setStrokeCap(Paint.Cap.ROUND);
         Path p=new Path();
+        boolean active=i==visualSelected();
+        int iconColor=dark?0xfffafafa:0xff151515,cutColor=dark?0xff151515:0xfffafafa;
         switch(i%5){
             case 0:
                 p.moveTo(-11,-2);p.lineTo(0,-11);p.lineTo(11,-2);p.lineTo(8,-2);
                 p.lineTo(8,10);p.lineTo(2.5f,10);p.lineTo(2.5f,3);p.lineTo(-2.5f,3);
                 p.lineTo(-2.5f,10);p.lineTo(-8,10);p.lineTo(-8,-2);p.close();
-                if(i==selected)paint.setStyle(Paint.Style.FILL);c.drawPath(p,paint);break;
+                if(active)paint.setStyle(Paint.Style.FILL);c.drawPath(p,paint);break;
             case 1:
+                if(active)paint.setStyle(Paint.Style.FILL);
                 c.drawRoundRect(-10,-11,10,11,5,5,paint);
-                p.moveTo(-3,-5);p.lineTo(5,0);p.lineTo(-3,5);p.close();paint.setStyle(Paint.Style.FILL);c.drawPath(p,paint);break;
+                p.moveTo(-3,-5);p.lineTo(5,0);p.lineTo(-3,5);p.close();paint.setStyle(Paint.Style.FILL);
+                paint.setColor(active?cutColor:iconColor);c.drawPath(p,paint);break;
             case 2:
-                c.drawLine(-7,-10,7,-10,paint);c.drawRoundRect(-11,-6,11,10,1.5f,1.5f,paint);
-                p.moveTo(-3,-3);p.lineTo(5,2);p.lineTo(-3,7);p.close();paint.setStyle(Paint.Style.FILL);c.drawPath(p,paint);break;
+                c.drawLine(-7,-10,7,-10,paint);if(active)paint.setStyle(Paint.Style.FILL);
+                c.drawRoundRect(-11,-6,11,10,1.5f,1.5f,paint);
+                p.moveTo(-3,-3);p.lineTo(5,2);p.lineTo(-3,7);p.close();paint.setStyle(Paint.Style.FILL);
+                paint.setColor(active?cutColor:iconColor);c.drawPath(p,paint);break;
             case 3:
                 p.moveTo(-9,6);p.cubicTo(-5,1,-8,-9,0,-9);p.cubicTo(8,-9,5,1,9,6);p.close();
+                if(active)paint.setStyle(Paint.Style.FILL);
                 c.drawPath(p,paint);c.drawArc(-3,6,3,11,0,180,false,paint);break;
             default:
-                c.drawCircle(0,0,11,paint);paint.setStyle(Paint.Style.FILL);
-                c.drawCircle(0,-4,3.5f,paint);c.drawRoundRect(-6,1,6,8,4,4,paint);break;
+                if(accountAvatar!=null&&!accountAvatar.isRecycled()){
+                    int clip=c.save();Path circle=new Path();circle.addCircle(0,0,11,Path.Direction.CW);c.clipPath(circle);
+                    paint.setStyle(Paint.Style.FILL);paint.setFilterBitmap(true);
+                    c.drawBitmap(accountAvatar,null,new RectF(-11,-11,11,11),paint);c.restoreToCount(clip);
+                    if(active){paint.setStyle(Paint.Style.STROKE);paint.setColor(iconColor);c.drawCircle(0,0,11.4f,paint);}
+                }else{
+                    c.drawCircle(0,0,11,paint);paint.setStyle(Paint.Style.FILL);
+                    c.drawCircle(0,-4,3.5f,paint);c.drawRoundRect(-6,1,6,8,4,4,paint);
+                }break;
         }
         c.restoreToCount(saved);
         if(labels){
-            paint.setStyle(Paint.Style.FILL);paint.setTextAlign(Paint.Align.CENTER);paint.setTextSize(9.5f*unit);
+            paint.setColor(iconColor);paint.setStyle(Paint.Style.FILL);paint.setTextAlign(Paint.Align.CENTER);paint.setTextSize(9.5f*unit);
             c.drawText(NAMES[i%5],x,y+12*unit,paint);
         }
         paint.reset();paint.setAntiAlias(true);paint.setFilterBitmap(true);

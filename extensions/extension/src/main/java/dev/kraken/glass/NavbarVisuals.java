@@ -20,11 +20,12 @@ final class NavbarVisuals {
         return bar.centerX()+(x-bar.centerX())*KrakenSettings.iconSpacing()/100f;
     }
     static final class Artwork {
-        float width,height,cut,cx,cy,iconTop,iconBottom;
+        float width,height,cut,cx,cy,iconTop,iconBottom,iconLeft,iconRight;
         void set(RectF tab,RectF icon,float bottom){
             width=tab.width();height=tab.height();cut=bottom-tab.top;
             cx=icon.centerX()-tab.left;cy=icon.centerY()-tab.top;
             iconTop=icon.top-tab.top;iconBottom=icon.bottom-tab.top;
+            iconLeft=icon.left-tab.left;iconRight=icon.right-tab.left;
         }
     }
     interface Drawer {void draw(Canvas c);}
@@ -60,19 +61,21 @@ final class NavbarVisuals {
     static final class Tab {
         final Artwork artwork;
         final Bitmap bitmap;
-        Tab(Artwork artwork,Bitmap bitmap){this.artwork=artwork;this.bitmap=bitmap;}
+        final String key;
+        Tab(Artwork artwork,Bitmap bitmap,String key){this.artwork=artwork;this.bitmap=bitmap;this.key=key;}
         boolean hasArtwork(){return bitmap!=null&&!bitmap.isRecycled();}
     }
     static final class Snapshot {
         final Tab[] tabs;
         final int selected;
         final boolean dark;
+        final Bitmap avatar;
         final float density,screenWidth,width,height,bottomInset,scale,widthScale;
         Snapshot(Tab[] tabs,int selected,boolean dark,float density,float screenWidth,
-                 float width,float height,float bottomInset,float scale,float widthScale){
+                 float width,float height,float bottomInset,float scale,float widthScale,Bitmap avatar){
             this.tabs=tabs;this.selected=selected;this.dark=dark;this.density=density;
             this.screenWidth=screenWidth;this.width=width;this.height=height;this.bottomInset=bottomInset;
-            this.scale=scale;this.widthScale=widthScale;
+            this.scale=scale;this.widthScale=widthScale;this.avatar=avatar;
         }
         boolean valid(){
             if(screenWidth<=0||width<=0||height<=0||tabs.length<2)return false;

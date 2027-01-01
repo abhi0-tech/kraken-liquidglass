@@ -444,6 +444,29 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         }
         return null;
     }
+    private String tabRole(View child,int index,int count){
+        View label=findArtwork(child,true,0);
+        CharSequence text=label instanceof android.widget.TextView?((android.widget.TextView)label).getText():child.getContentDescription();
+        String name=text==null?"":text.toString().trim().toLowerCase(java.util.Locale.ROOT);
+        if(name.startsWith("home"))return "home";
+        if(name.startsWith("shorts"))return "shorts";
+        if(name.startsWith("subscriptions"))return "subscriptions";
+        if(name.startsWith("notifications"))return "notifications";
+        if(name.equals("you")||name.startsWith("account")||name.startsWith("profile"))return "profile";
+        if(count==5&&index>=0&&index<5)return new String[]{"home","shorts","subscriptions","notifications","profile"}[index];
+        return null;
+    }
+    private String artKey(View child,int index,int count){
+        String role=tabRole(child,index,count);
+        return (dark()?"dark:":"light:")+count+":"+index+":"+(role==null?child.getClass().getName():role);
+    }
+    private View visualHover(ViewGroup group){
+        if(group==null)return null;
+        if(pressed&&lastDragTab>=0&&lastDragTab<group.getChildCount())return group.getChildAt(lastDragTab);
+        View next=pendingTab.get();
+        return !Float.isNaN(dragWindowX)&&next!=null&&next.getParent()==group?next:null;
+    }
+    private final android.graphics.Paint variantPaint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG|android.graphics.Paint.FILTER_BITMAP_FLAG);
     private final RectF artwork=new RectF(),labelBox=new RectF(),childBox=new RectF();
     private final NavbarVisuals.Artwork tabArtwork=new NavbarVisuals.Artwork();
     private void measureArtwork(View child,NavbarVisuals.Artwork out){
@@ -460,12 +483,27 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         }else artwork.bottom=cut;
         out.set(childBox,artwork,cut);
     }
-    private void drawIcon(Canvas canvas,View child,int ox,int oy){
+    private void drawIcon(Canvas canvas,View child,int ox,int oy,View hover,View nativeSelected,int index,int count){
         rect(child,tmp);
         float x=tmp.centerX(),y=bounds.centerY();
         // Preserve the existing native layout/hit targets. Only the drawn optical
         // copy of the icon and its badge is scaled; labels remain at native size.
         measureArtwork(child,tabArtwork);
+        // Optical selection only: no setSelected(), listener or click while
+        // hovering. Use the native selected/unselected artwork cached on idle.
+        if(hover!=null&&(child==hover)!=(child==nativeSelected)&&!"profile".equals(tabRole(child,index,count))){
+            NavbarVisuals.Tab variant=NativeTabArt.variant(artKey(child,index,count),child==hover);
+            if(variant!=null&&variant.artwork.width>0&&variant.artwork.height>0){
+                int save=canvas.save();
+                try{
+                    canvas.translate(x-ox,y-oy);
+                    canvas.scale(tabArtwork.width/variant.artwork.width,tabArtwork.height/variant.artwork.height);
+                    NavbarVisuals.drawArtwork(canvas,variant.artwork,0,0,KrakenSettings.iconLabels(),
+                        KrakenSettings.iconSize()/100f,draw->draw.drawBitmap(variant.bitmap,0,0,variantPaint));
+                    return;
+                }finally{canvas.restoreToCount(save);}
+            }
+        }
         matrixInWindow(child,viewMatrix);
         final float sourceX=childBox.left,sourceY=childBox.top;
         NavbarVisuals.drawArtwork(canvas,tabArtwork,x-ox,y-oy,KrakenSettings.iconLabels(),
@@ -479,18 +517,47 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     // Profile. The settings screen can then use actual icons, labels and badges.
     static NavbarVisuals.Snapshot previewSnapshot;
     private static long lastPreviewCapture;
-    private void capturePreview(ViewGroup group,long now){
-        if(now-lastPreviewCapture<1500||now-selectionPulse<1200)return;
+    private static int lastAvatarStamp;
+    static void refreshPreviewForSettings(){
+        // The last active native pivot may still be attached when Morphe opens.
+        // Recheck its account drawable before presenting the settings preview.
+        for(WeakReference<GlassController> ref:new java.util.ArrayList<>(INSTANCES.values())){
+            GlassController c=ref.get();
+            if(c==null||!c.active||c.root==null||c.pressed||c.dragging||c.shorts||!c.bar.isAttachedToWindow())continue;
+            ViewGroup group=c.tabs();
+            if(group!=null&&!c.bounds.isEmpty()){c.capturePreview(group,SystemClock.uptimeMillis(),true);break;}
+        }
+    }
+    private void capturePreview(ViewGroup group,long now){capturePreview(group,now,false);}
+    private void capturePreview(ViewGroup group,long now,boolean openingSettings){
+        if(!openingSettings&&(now-lastPreviewCapture<1500||now-selectionPulse<1200))return;
         NavbarVisuals.Snapshot old=previewSnapshot;
-        // Reuse across native pivot recreation; only refresh after a genuine idle
-        // selection, theme or bar geometry change. No periodic second recording.
+        // The account ImageView may update independently of navigation after
+        // signing in or switching accounts. Include that native drawable in
+        // the snapshot validity, not a static placeholder/profile URL.
+        android.widget.ImageView accountImage=null;
+        int actualIndex=0,visibleIndex=0;
+        View chosen=selectedTab();
+        for(int i=0;i<group.getChildCount();i++){
+            View child=group.getChildAt(i);
+            if(child.getVisibility()!=View.VISIBLE||child.getWidth()==0||child.getHeight()==0)continue;
+            if(child==chosen)actualIndex=visibleIndex;
+            if("profile".equals(tabRole(child,i,group.getChildCount()))){
+                View art=findArtwork(child,false,0);
+                if(art instanceof android.widget.ImageView)accountImage=(android.widget.ImageView)art;
+            }
+            visibleIndex++;
+        }
+        int avatarStamp=NativeTabArt.avatarStamp(accountImage);
         if(old!=null&&old.tabs.length==visibleCount&&old.dark==dark()&&old.valid()
             &&old.screenWidth==root.getWidth()&&Math.abs(old.width-bounds.width())<1f
-            &&Math.abs(old.height-bounds.height())<1f&&selectionPulse<=lastPreviewCapture)return;
+            &&Math.abs(old.height-bounds.height())<1f&&old.selected==actualIndex
+            &&avatarStamp==lastAvatarStamp&&selectionPulse<=lastPreviewCapture)return;
         lastPreviewCapture=now;
         try{
             java.util.ArrayList<NavbarVisuals.Tab> icons=new java.util.ArrayList<>();
-            int selectedIndex=0;View chosen=selectedTab();
+            int selectedIndex=0;
+            Bitmap account=old!=null&&avatarStamp==lastAvatarStamp&&old.avatar!=null?old.avatar:NativeTabArt.avatar(accountImage);
             for(int i=0;i<group.getChildCount();i++){
                 View child=group.getChildAt(i);
                 if(child.getVisibility()!=View.VISIBLE||child.getWidth()==0||child.getHeight()==0)continue;
@@ -499,14 +566,26 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 // Render once into owned pixels. A recorded child RenderNode can
                 // retain YouTube display lists that are discarded on entering settings.
                 Bitmap raw=capturePreviewArtwork(child,a);
-                if(child==chosen)selectedIndex=icons.size();
-                icons.add(new NavbarVisuals.Tab(a,raw));
+                boolean active=child==chosen;
+                if(active)selectedIndex=icons.size();
+                String key=artKey(child,i,group.getChildCount()),role=tabRole(child,i,group.getChildCount());
+                NavbarVisuals.Tab tab=new NavbarVisuals.Tab(a,raw,key);
+                icons.add(tab);
+                // Native observed filled glyphs supersede prewarmed variants.
+                // Do not retain alternate profile art across account changes.
+                if(!"profile".equals(role)){
+                    NativeTabArt.remember(tab,active);
+                    View image=findArtwork(child,false,0);
+                    if(image instanceof android.widget.ImageView)
+                        NativeTabArt.prewarm(tab,(android.widget.ImageView)image,!active,role,dark());
+                }
             }
             if(icons.size()<2)return;
             previewSnapshot=new NavbarVisuals.Snapshot(icons.toArray(new NavbarVisuals.Tab[0]),selectedIndex,
                 dark(),density,root.getWidth(),bounds.width(),bounds.height(),
                 Math.max(0,rootXY[1]+root.getHeight()-bounds.bottom-KrakenSettings.gap()*density),
-                KrakenSettings.size()/100f,KrakenSettings.width()/100f);
+                KrakenSettings.size()/100f,KrakenSettings.width()/100f,account);
+            lastAvatarStamp=avatarStamp;
         }catch(RuntimeException|LinkageError ignored){
             // An unsupported native drawable must never break the live navbar.
         }
@@ -1008,6 +1087,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         private float lastBlur=-1;
         private long lastConfig=Long.MIN_VALUE;
         private int lastIconSize=-1;
+        private View lastVisualHover;
         private int ox,oy,w,h;
         private long lastFrame,lastCapture,seenPulse,pulseElapsed;
         private MotionState continueFrom;
@@ -1166,15 +1246,19 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             }
             // Native artwork is recorded only when it changes. The pill will
             // sample this same artwork and the actual base glass underneath it.
-            boolean redrawIcons=!prepared||moved||settled||configChanged||(!moving&&!c.pressed&&!c.dragging&&(foregroundDirty||now-lastForeground>=180));
+            ViewGroup tabs=c.tabs();
+            View hover=c.visualHover(tabs);
+            boolean hoverChanged=hover!=lastVisualHover;
+            boolean redrawIcons=!prepared||moved||settled||configChanged||hoverChanged||(!moving&&!c.pressed&&!c.dragging&&(foregroundDirty||now-lastForeground>=180));
             if(redrawIcons){
-                ViewGroup tabs=c.tabs();
+                View nativeSelected=hover!=null?c.selectedTab():null;
+                lastVisualHover=hover;
                 Canvas ic=glyphs.beginRecording(w,h);
                 try{
                     for(int i=0;i<tabs.getChildCount();i++){
                         View child=tabs.getChildAt(i);
                         if(child.getVisibility()!=View.VISIBLE||child.getWidth()==0)continue;
-                        c.drawIcon(ic,child,ox,oy);
+                        c.drawIcon(ic,child,ox,oy,hover,nativeSelected,i,tabs.getChildCount());
                     }
                 }finally{glyphs.endRecording();}
                 foregroundDirty=false;lastForeground=now;
