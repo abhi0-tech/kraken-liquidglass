@@ -83,6 +83,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
     static int menuStrength(){return number("menu_strength",100);}
     static boolean glow() { return bool("glow",true); }
     static boolean iconLabels() { return bool("icon_labels",true); }
+    static int iconSize() { return Math.max(80,Math.min(150,number("icon_size",110))); }
     static int iconSpacing() { return Math.max(70,Math.min(110,number("icon_spacing",100))); }
     static boolean autoBackup() { return bool("auto_backup",false); }
     static int pillEnlarge() { return Math.max(100,Math.min(220,number("pill_enlarge",130))); }
@@ -335,13 +336,14 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         master.setSummary("Turn the Kraken glass navbar and menus on or off");
 
         PreferenceScreen navigation=subpage(page,a,"navigation","Navigation bar",
-            "Bar size, icon spacing, labels and gestures");
+            "Bar size, icon size, spacing, labels and gestures");
         PreferenceCategory shape=category(navigation,a,"Bar shape");
         slider(shape,a,"Bar height","%",75,100,"size",88);
         slider(shape,a,"Bar width","%",80,100,"width",92);
         slider(shape,a,"Distance from bottom"," dp",0,40,"gap",10);
         slider(shape,a,"Corner roundness","%",30,100,"rounding",100);
         PreferenceCategory icons=category(navigation,a,"Icons");
+        slider(icons,a,"Icon size","%",80,150,"icon_size",110);
         slider(icons,a,"Icon spacing","%",70,110,"icon_spacing",100);
         toggle(icons,a,"Show icon labels","icon_labels",true)
             .setSummary("Home, Shorts, Subscriptions and other names under the icons");
@@ -426,7 +428,7 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
                 }).show();return true;
         });maintenance.addPreference(reset);
         PreferenceCategory about=category(page,a,"About");
-        Preference version=new Preference(a);version.setTitle("Version");version.setSummary("0.4.67");
+        Preference version=new Preference(a);version.setTitle("Version");version.setSummary("0.4.68");
         version.setIcon(new GlassIcon(a));version.setSelectable(false);about.addPreference(version);
         Preference github=new Preference(a);github.setTitle("GitHub");github.setIcon(new Mark(a,"link"));
         github.setSummary("Source code and releases");
@@ -485,21 +487,25 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
         final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
 
         final boolean dark;
+        final NavbarPreview navbar;
         android.graphics.RuntimeShader lens;
         PanelGlass.Frame scene;
         android.graphics.BitmapShader texture;
         int lastBlur=-1;
-        float selected=0,goal=0;long pulse;
         Preview(Context context,boolean menus){
             super(context);menu=menus;
             dark=android.graphics.Color.red(new TextView(context).getCurrentTextColor())>140;
             setContentDescription(menu?"Menu preview":"Navigation preview. Tap to change tabs.");
-            if(!menu)setOnClickListener(v->{goal=(goal+1)%3;pulse=android.os.SystemClock.uptimeMillis();invalidate();});
+            navbar=menu?null:new NavbarPreview(this,dark);
         }
         @Override protected void onAttachedToWindow(){super.onAttachedToWindow();prefs.registerOnSharedPreferenceChangeListener(this);}
         @Override protected void onDetachedFromWindow(){prefs.unregisterOnSharedPreferenceChangeListener(this);super.onDetachedFromWindow();}
+        @Override public boolean onTouchEvent(android.view.MotionEvent e){
+            return navbar!=null?navbar.touch(e):super.onTouchEvent(e);
+        }
+        @Override public boolean performClick(){super.performClick();return true;}
         public void onSharedPreferenceChanged(SharedPreferences p,String key){
-            if("strength".equals(key)||"chromatic".equals(key))pulse=android.os.SystemClock.uptimeMillis();
+            if(navbar!=null)navbar.changed(key);
             postInvalidateOnAnimation();
         }
         @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
@@ -531,12 +537,9 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
             paint.setStyle(Paint.Style.FILL);
             scene=new PanelGlass.Frame(b,0,0,w,h);lastBlur=-1;
         }
-        private float smooth(float t){
-            float f=Math.max(0f,(t-.45f)/.55f);return f*f*(3f-2f*f);
-        }
         private void render(Canvas c,float w,float h,float u){
-            if(lens==null)lens=new android.graphics.RuntimeShader(menu?GlassShader.PANEL_COMPOSITE:GlassShader.CODE);
-            int blurPx=menu?menuBlur():blur()?blurAmount():0;
+            if(lens==null)lens=new android.graphics.RuntimeShader(GlassShader.PANEL_COMPOSITE);
+            int blurPx=menuBlur();
             if(lastBlur!=blurPx){
                 android.graphics.Bitmap image=scene.blurred(blurPx);
                 android.graphics.Shader.TileMode clamp=android.graphics.Shader.TileMode.CLAMP;
@@ -545,68 +548,39 @@ final class KrakenSettings implements Application.ActivityLifecycleCallbacks {
                 lastBlur=blurPx;
             }
             lens.setFloatUniform("dark",dark?1f:0f);
-            lens.setFloatUniform("strengthScale",(menu?menuStrength():strength())/100f);
+            lens.setFloatUniform("strengthScale",menuStrength()/100f);
             lens.setFloatUniform("chromatic",chromatic()?1f:0f);
-            float bw=w*width()/100f,bh=54*u*size()/100f;
-            float left=(w-bw)/2,top=h-bh-gap()*u,cell=bw/3;
-            float center=left+bw/2+(cell*(selected+.5f)-bw/2)*iconSpacing()/100f;
-            if(menu){
-                android.graphics.Matrix m=new android.graphics.Matrix();
-                m.setScale(w/scene.bitmap.getWidth(),h/scene.bitmap.getHeight());m.postTranslate(-w*.14f,-h*.1f);texture.setLocalMatrix(m);
-                lens.setInputShader("backdrop",texture);lens.setInputShader("video",texture);
-                lens.setInputShader("scene",new android.graphics.LinearGradient(0,0,1,1,0,0,android.graphics.Shader.TileMode.CLAMP));
-                lens.setFloatUniform("sheetTop",0f);lens.setFloatUniform("sheetBottom",h*.8f);lens.setFloatUniform("videoBlur",0f);lens.setFloatUniform("videoArea",0,0,0,0);lens.setFloatUniform("hasVideo",0f);
-                lens.setFloatUniform("size",w*.72f,h*.8f);lens.setFloatUniform("density",u);
-                lens.setFloatUniform("radius",18*u);lens.setFloatUniform("opacity",menuOpacity()/100f);
-            }else{
-                lens.setInputShader("scene",texture);lens.setFloatUniform("bounds",left,top,left+bw,top+bh);
-                float t=Math.min(1f,(android.os.SystemClock.uptimeMillis()-pulse)/820f);
-                float lift=1f-smooth(t);
-                if(t<1f)postInvalidateOnAnimation();
-                float half=cell*(.40f+.12f*lift);
-                center=Math.max(half,Math.min(w-half,center));
-                float cy=top+bh*.5f,ry=Math.min(h-cy,bh*.5f-2*u+14*u*lift);
-                lens.setFloatUniform("pill",center-half,cy-ry,center+half,cy+ry);
-                lens.setFloatUniform("roundness",rounding()/100f);lens.setFloatUniform("pad",0f);
-                lens.setFloatUniform("lift",lift);
-                lens.setFloatUniform("frost",0f);lens.setFloatUniform("tintAmount",navbarTint()/100f);
-            }
+            android.graphics.Matrix m=new android.graphics.Matrix();
+            m.setScale(w/scene.bitmap.getWidth(),h/scene.bitmap.getHeight());m.postTranslate(-w*.14f,-h*.1f);texture.setLocalMatrix(m);
+            lens.setInputShader("backdrop",texture);lens.setInputShader("video",texture);
+            lens.setInputShader("scene",new android.graphics.LinearGradient(0,0,1,1,0,0,android.graphics.Shader.TileMode.CLAMP));
+            lens.setFloatUniform("sheetTop",0f);lens.setFloatUniform("sheetBottom",h*.8f);lens.setFloatUniform("videoBlur",0f);lens.setFloatUniform("videoArea",0,0,0,0);lens.setFloatUniform("hasVideo",0f);
+            lens.setFloatUniform("size",w*.72f,h*.8f);lens.setFloatUniform("density",u);
+            lens.setFloatUniform("radius",18*u);lens.setFloatUniform("opacity",menuOpacity()/100f);
             paint.setShader(lens);paint.setColor(0xffffffff);
-            if(menu)c.translate(w*.14f,h*.1f);
-            if(enabled()&&(!menu||panels()))c.drawRect(0,0,menu?w*.72f:w,menu?h*.8f:h,paint);
+            c.translate(w*.14f,h*.1f);
+            if(enabled()&&panels())c.drawRect(0,0,w*.72f,h*.8f,paint);
             else{
                 paint.setShader(null);paint.setColor(dark?0xff181818:0xfffafafa);
-                if(menu)c.drawRoundRect(0,0,w*.72f,h*.8f,16*u,16*u,paint);
-                else c.drawRect(0,top,w,h,paint);
+                c.drawRoundRect(0,0,w*.72f,h*.8f,16*u,16*u,paint);
             }
             paint.setShader(null);paint.setColor(dark?0xffffffff:0xff15171a);
-            paint.setTextSize((menu?14:11)*u);paint.setTextAlign(menu?Paint.Align.LEFT:Paint.Align.CENTER);
-            if(menu){
-                c.drawText("Playback speed",18*u,h*.31f,paint);
-                c.drawText("Quality",18*u,h*.62f,paint);
-                paint.setTextAlign(Paint.Align.RIGHT);c.drawText("1×",w*.72f-18*u,h*.31f,paint);c.drawText("1080p",w*.72f-18*u,h*.62f,paint);
-            }else{
-                if(glow())paint.setShadowLayer(2*u,0,0,dark?0xff000000:0xffffffff);
-                for(int i=0;i<3;i++){
-                    float x=left+bw/2+(cell*(i+.5f)-bw/2)*iconSpacing()/100f;
-                    paint.setStyle(i==Math.round(selected)?Paint.Style.FILL:Paint.Style.STROKE);paint.setStrokeWidth(1.6f*u);
-                    float iconCy=iconLabels()?top+bh*.42f:top+bh*.5f;
-                    c.drawRoundRect(x-7*u,iconCy-7*u,x+7*u,iconCy+7*u,(i+1)*2.5f*u,(i+1)*2.5f*u,paint);
-                    paint.setStyle(Paint.Style.FILL);
-                    if(iconLabels()){
-                        paint.setTextSize(8*u);paint.setTextAlign(Paint.Align.CENTER);
-                        c.drawText(new String[]{"Home","Shorts","Subs"}[i],x,top+bh*.86f,paint);
-                    }
-                }
-            }
+            paint.setTextSize(14*u);paint.setTextAlign(Paint.Align.LEFT);
+            c.drawText("Playback speed",18*u,h*.31f,paint);
+            c.drawText("Quality",18*u,h*.62f,paint);
+            paint.setTextAlign(Paint.Align.RIGHT);c.drawText("1×",w*.72f-18*u,h*.31f,paint);c.drawText("1080p",w*.72f-18*u,h*.62f,paint);
         }
         @Override protected void onDraw(Canvas c){
             if(scene==null)return;
             float w=getWidth(),h=getHeight(),u=Math.min(h/114f,w/310f);
             paint.reset();paint.setAntiAlias(true);paint.setFilterBitmap(true);
             c.drawBitmap(scene.bitmap,null,new RectF(0,0,w,h),paint);
-            selected+=slide()?(goal-selected)*.22f:goal-selected;
-            if(Math.abs(goal-selected)>.005f)postInvalidateOnAnimation();else selected=goal;
+            if(navbar!=null){
+                try{navbar.draw(c,scene.bitmap);}catch(RuntimeException|LinkageError e){
+                    paint.reset();paint.setColor(0xffffffff);paint.setTextSize(14*u);c.drawText("Preview unavailable",16*u,h/2,paint);
+                }
+                return;
+            }
             int save=c.save();
             try{render(c,w,h,u);}catch(RuntimeException e){
                 paint.reset();paint.setColor(0xffffffff);paint.setTextSize(14*u);c.drawText("Preview unavailable",16*u,h/2,paint);

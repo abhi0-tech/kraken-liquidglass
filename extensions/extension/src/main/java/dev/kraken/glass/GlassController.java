@@ -412,9 +412,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
     }
     private int visibleCount;
     private float pillWidth(){
-        float usable=bounds.width()-4*density*scale;
-        float cell=usable/Math.max(1,visibleCount)*KrakenSettings.iconSpacing()/100f;
-        return Math.min(usable,Math.max(cell*1.12f,Math.min(cell*1.22f,bounds.height()*1.50f)));
+        return NavbarVisuals.pillWidth(bounds,density,scale,visibleCount);
     }
     // The visual slots, hit testing and the selected lens share the same centers.
     private void rect(View v,RectF out){
@@ -428,11 +426,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             if(candidate.getVisibility()==View.VISIBLE&&candidate.getWidth()>0&&candidate.getHeight()>0)index++;
         }
         index=Math.min(visibleCount-1,index);
-        float edge=2*density*scale+pillWidth()*.5f;
-        float x=bounds.left+edge+(bounds.width()-2*edge)*index/(visibleCount-1);
-        // Icon spacing compresses/expands the slot centres around the
-        // bar centre; hit testing and the lens share these centres.
-        x=bounds.centerX()+(x-bounds.centerX())*KrakenSettings.iconSpacing()/100f;
+        float x=NavbarVisuals.slotCenter(bounds,density,scale,visibleCount,index);
         out.offset(x-out.centerX(),bounds.centerY()-out.centerY());
     }
     private View findArtwork(View v,boolean label,int depth){
@@ -449,20 +443,10 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         }
         return null;
     }
-    private final RectF artwork=new RectF(),labelBox=new RectF();
-    private void drawIcon(Canvas canvas,View child,int ox,int oy){
-        rect(child,tmp);
-        float x=tmp.centerX(),y=bounds.centerY();
-        if(KrakenSettings.iconLabels()){
-            // Draw the whole native tab (icon + label) centred in its slot.
-            nativeRect(child,artwork);
-            int count=canvas.save();
-            canvas.translate(x-artwork.centerX()-ox,y-artwork.centerY()-oy);
-            matrixInWindow(child,viewMatrix);canvas.concat(viewMatrix);
-            child.draw(canvas);canvas.restoreToCount(count);
-            return;
-        }
-        nativeRect(child,artwork);
+    private final RectF artwork=new RectF(),labelBox=new RectF(),childBox=new RectF();
+    private final NavbarVisuals.Artwork tabArtwork=new NavbarVisuals.Artwork();
+    private void measureArtwork(View child,NavbarVisuals.Artwork out){
+        nativeRect(child,childBox);artwork.set(childBox);
         View icon=findArtwork(child,false,0),label=findArtwork(child,true,0);
         float cut=artwork.top+artwork.height()*.68f;
         if(label!=null){
@@ -473,12 +457,63 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             nativeRect(icon,artwork);
             cut=Math.max(cut,artwork.bottom);
         }else artwork.bottom=cut;
-        int count=canvas.save();
-        canvas.translate(x-artwork.centerX()-ox,y-artwork.centerY()-oy);
-        // Clip only the optical copy. Keep native labels available to TalkBack.
-        canvas.clipRect(0,0,root.getWidth()+rootXY[0],cut);
-        matrixInWindow(child,viewMatrix);canvas.concat(viewMatrix);
-        child.draw(canvas);canvas.restoreToCount(count);
+        out.set(childBox,artwork,cut);
+    }
+    private void drawIcon(Canvas canvas,View child,int ox,int oy){
+        rect(child,tmp);
+        float x=tmp.centerX(),y=bounds.centerY();
+        // Preserve the existing native layout/hit targets. Only the drawn optical
+        // copy of the icon and its badge is scaled; labels remain at native size.
+        measureArtwork(child,tabArtwork);
+        matrixInWindow(child,viewMatrix);
+        final float sourceX=childBox.left,sourceY=childBox.top;
+        NavbarVisuals.drawArtwork(canvas,tabArtwork,x-ox,y-oy,KrakenSettings.iconLabels(),
+            KrakenSettings.iconSize()/100f,draw->{
+                draw.translate(-sourceX,-sourceY);draw.concat(viewMatrix);child.draw(draw);
+            });
+    }
+
+    // A tiny in-memory snapshot of native tab artwork, not the user's feed.
+    // Capture only once the bar is idle, never while sliding or handing off to
+    // Profile. The settings screen can then use actual icons, labels and badges.
+    static NavbarVisuals.Snapshot previewSnapshot;
+    private static long lastPreviewCapture;
+    private void capturePreview(ViewGroup group,long now){
+        if(now-lastPreviewCapture<1500||now-selectionPulse<1200)return;
+        NavbarVisuals.Snapshot old=previewSnapshot;
+        // Reuse across native pivot recreation; only refresh after a genuine idle
+        // selection, theme or bar geometry change. No periodic second recording.
+        if(old!=null&&old.tabs.length==visibleCount&&old.dark==dark()&&old.valid()
+            &&old.screenWidth==root.getWidth()&&Math.abs(old.width-bounds.width())<1f
+            &&Math.abs(old.height-bounds.height())<1f&&selectionPulse<=lastPreviewCapture)return;
+        lastPreviewCapture=now;
+        try{
+            java.util.ArrayList<NavbarVisuals.Tab> icons=new java.util.ArrayList<>();
+            int selectedIndex=0;View chosen=selectedTab();
+            for(int i=0;i<group.getChildCount();i++){
+                View child=group.getChildAt(i);
+                if(child.getVisibility()!=View.VISIBLE||child.getWidth()==0||child.getHeight()==0)continue;
+                NavbarVisuals.Artwork a=new NavbarVisuals.Artwork();
+                measureArtwork(child,a);
+                int width=Math.max(1,(int)Math.ceil(a.width)),height=Math.max(1,(int)Math.ceil(a.height));
+                RenderNode raw=new RenderNode("KrakenPreviewNativeTab");
+                raw.setPosition(0,0,width,height);
+                Canvas art=raw.beginRecording(width,height);
+                try{
+                    art.translate(-childBox.left,-childBox.top);
+                    matrixInWindow(child,viewMatrix);art.concat(viewMatrix);child.draw(art);
+                }finally{raw.endRecording();}
+                if(child==chosen)selectedIndex=icons.size();
+                icons.add(new NavbarVisuals.Tab(a,raw));
+            }
+            if(icons.size()<2)return;
+            previewSnapshot=new NavbarVisuals.Snapshot(icons.toArray(new NavbarVisuals.Tab[0]),selectedIndex,
+                dark(),density,root.getWidth(),bounds.width(),bounds.height(),
+                Math.max(0,rootXY[1]+root.getHeight()-bounds.bottom-KrakenSettings.gap()*density),
+                KrakenSettings.size()/100f,KrakenSettings.width()/100f);
+        }catch(RuntimeException|LinkageError ignored){
+            // An unsupported native drawable must never break the live navbar.
+        }
     }
     private void nativeRect(View v,RectF out){
         matrixInWindow(v,viewMatrix);
@@ -948,6 +983,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
         private RenderEffect blurEffect;
         private float lastBlur=-1;
         private long lastConfig=Long.MIN_VALUE;
+        private int lastIconSize=-1;
         private int ox,oy,w,h;
         private long lastFrame,lastCapture,seenPulse,pulseElapsed;
         private MotionState continueFrom;
@@ -1096,15 +1132,9 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
             long cfg=KrakenSettings.strength()+1000L*KrakenSettings.rounding()+1000000L*KrakenSettings.blurAmount()
                 +10000000000L*KrakenSettings.navbarTint()+(KrakenSettings.chromatic()?100000000L:0)+(KrakenSettings.blur()?200000000L:0)+(KrakenSettings.glow()?400000000L:0)+(save?800000000L:0)+(c.shorts?1600000000L:0)+(c.dark()?3200000000L:0)
                 +100000000000L*KrakenSettings.iconSpacing()+(KrakenSettings.iconLabels()?200000000000L:0)+10000000000000L*KrakenSettings.pillEnlarge();
-            boolean configChanged=cfg!=lastConfig;lastConfig=cfg;
+            boolean configChanged=cfg!=lastConfig||lastIconSize!=KrakenSettings.iconSize();lastConfig=cfg;lastIconSize=KrakenSettings.iconSize();
             if(!prepared||moved||configChanged){
-                baseShader.setFloatUniform("bounds",capsule.left,capsule.top,capsule.right,capsule.bottom);
-                baseShader.setFloatUniform("dark",c.dark()?1f:0f);baseShader.setFloatUniform("lift",0f);
-                baseShader.setFloatUniform("tintAmount",KrakenSettings.navbarTint()/100f);
-                baseShader.setFloatUniform("pad",0f);baseShader.setFloatUniform("frost",save?1f:0f);
-                baseShader.setFloatUniform("chromatic",KrakenSettings.chromatic()&&!save?1f:0f);
-                baseShader.setFloatUniform("strengthScale",KrakenSettings.strength()/100f);
-                baseShader.setFloatUniform("roundness",KrakenSettings.rounding()/100f);
+                NavbarVisuals.baseUniforms(baseShader,capsule,c.dark(),save);
                 float blur=KrakenSettings.blur()?KrakenSettings.blurAmount():0f;
                 if(blur>0&&blur!=lastBlur)blurEffect=RenderEffect.createBlurEffect(blur,blur,Shader.TileMode.CLAMP);
                 lastBlur=blur;scene.setRenderEffect(blur>0?blurEffect:null);
@@ -1124,12 +1154,13 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                     }
                 }finally{glyphs.endRecording();}
                 foregroundDirty=false;lastForeground=now;
+                if(!moving&&!handingOff&&!c.pressed&&!c.dragging&&!c.shorts)c.capturePreview(tabs,now);
             }
             if(!prepared||configChanged||redrawIcons){
                 RenderEffect glow=null;
                 if(KrakenSettings.glow()){
-                    float halo=Math.max(0.65f,c.density*(c.dark()?0.75f:0.70f));
-                    float glowStrength=c.dark()?0.46f:0.19f;
+                    float halo=NavbarVisuals.halo(c.density,c.dark());
+                    float glowStrength=NavbarVisuals.glowStrength(c.dark());
                     if(glowEffect==null||halo!=lastHalo||glowStrength!=lastGlowStrength){
                         glowShader.setFloatUniform("halo",halo);
                         glowShader.setFloatUniform("strength",glowStrength);
@@ -1158,23 +1189,9 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                         pc.translate(-px,-py);
                         pc.drawRenderNode(scene);pc.drawRenderNode(base);
                     }finally{pillNode.endRecording();}
-                    pillShader.setFloatUniform("pill",pill.left-px,pill.top-py,pill.right-px,pill.bottom-py);
-                    pillShader.setFloatUniform("bounds",capsule.left-px,capsule.top-py,capsule.right-px,capsule.bottom-py);
-                    pillShader.setFloatUniform("tintAmount",KrakenSettings.navbarTint()/100f);
-                    pillShader.setFloatUniform("dark",c.dark()?1f:0f);
-                    pillShader.setFloatUniform("lift",l);pillShader.setFloatUniform("pad",0f);
-                    pillShader.setFloatUniform("frost",save?1f:0f);
-                    pillShader.setFloatUniform("chromatic",KrakenSettings.chromatic()&&!save?1f:0f);
-                    pillShader.setFloatUniform("strengthScale",KrakenSettings.strength()/100f);
-                    pillShader.setFloatUniform("roundness",KrakenSettings.rounding()/100f);
+                    NavbarVisuals.pillUniforms(pillShader,pill,capsule,px,py,l,c.dark(),save);
                     pillNode.setRenderEffect(RenderEffect.createRuntimeShaderEffect(pillShader,"scene"));
-                    iconShader.setFloatUniform("pill",pill.left,pill.top,pill.right,pill.bottom);
-                    iconShader.setFloatUniform("lift",save?0f:Math.min(l,1f));
-                    iconShader.setFloatUniform("pad",0f);
-                    iconShader.setFloatUniform("chromatic",KrakenSettings.chromatic()&&!save?1f:0f);
-                    iconShader.setFloatUniform("strengthScale",KrakenSettings.strength()/100f);
-                    iconShader.setFloatUniform("roundness",KrakenSettings.rounding()/100f);
-                    iconShader.setFloatUniform("dark",c.dark()?1f:0f);
+                    NavbarVisuals.iconUniforms(iconShader,pill,l,c.dark(),save);
                     // Chain, don't replace: icon refraction inner,
                     // contrast glow outer, so both survive.
                     RenderEffect iconFx=RenderEffect.createRuntimeShaderEffect(iconShader,"scene");
@@ -1224,7 +1241,7 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
      * 60/90/120 Hz with no integration jitter. Underdamped constants
      * give the flexible-feedback overshoot and release bounce.
      */
-    private static final class Spring {
+    static final class Spring {
         float value=Float.NaN,velocity,target=Float.NaN;
         void snap(float v){value=target=v;velocity=0;}
         boolean moving(){

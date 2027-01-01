@@ -5,7 +5,7 @@ bottom navigation bar with a floating liquid-glass capsule — real backdrop ref
 an elastic selection lens you can drag across tabs, and matching glass menus and
 bottom sheets. Not affiliated with the Morphe project.
 
-Current release: **v0.4.67**
+Current release: **v0.4.68**
 
 <p align="center">
   <a href="https://morphe.software/add-source?github=abhi0-tech/kraken-liquidglass&amp;name=Kraken%20Liquid%20Glass">
@@ -79,7 +79,7 @@ applying one still requires re-patching and reinstalling the app.
   navbar.
 
 ### Settings
-**Morphe settings → Kraken Liquid Glass**, with a live preview. Everything is stored
+**Morphe settings → Kraken Liquid Glass**, with a five-tab live preview using the navbar’s real glass layers and native artwork when available. Everything is stored
 in Kraken's own preferences; turning the master switch off restores stock appearance
 without re-patching.
 
@@ -88,6 +88,7 @@ without re-patching.
 | Enable Liquid Glass | off | — |
 | Navigation size | 88% | 75–100% |
 | Bar width | 92% | 80–100% |
+| Icon size | 110% | 80–150% |
 | Bottom clearance | 10 dp | 0–40 dp |
 | Corner roundness | 100% | 30–100% |
 | Slide to change tabs | on | — |
