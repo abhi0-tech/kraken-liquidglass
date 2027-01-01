@@ -2,6 +2,7 @@ package dev.kraken.glass;
 
 import android.content.Context;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.ColorFilter;
@@ -495,14 +496,9 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 if(child.getVisibility()!=View.VISIBLE||child.getWidth()==0||child.getHeight()==0)continue;
                 NavbarVisuals.Artwork a=new NavbarVisuals.Artwork();
                 measureArtwork(child,a);
-                int width=Math.max(1,(int)Math.ceil(a.width)),height=Math.max(1,(int)Math.ceil(a.height));
-                RenderNode raw=new RenderNode("KrakenPreviewNativeTab");
-                raw.setPosition(0,0,width,height);
-                Canvas art=raw.beginRecording(width,height);
-                try{
-                    art.translate(-childBox.left,-childBox.top);
-                    matrixInWindow(child,viewMatrix);art.concat(viewMatrix);child.draw(art);
-                }finally{raw.endRecording();}
+                // Render once into owned pixels. A recorded child RenderNode can
+                // retain YouTube display lists that are discarded on entering settings.
+                Bitmap raw=capturePreviewArtwork(child,a);
                 if(child==chosen)selectedIndex=icons.size();
                 icons.add(new NavbarVisuals.Tab(a,raw));
             }
@@ -513,6 +509,34 @@ final class GlassController implements View.OnAttachStateChangeListener, ViewTre
                 KrakenSettings.size()/100f,KrakenSettings.width()/100f);
         }catch(RuntimeException|LinkageError ignored){
             // An unsupported native drawable must never break the live navbar.
+        }
+    }
+    /** Isolate preview pixels from the native view's display-list lifetime. */
+    private Bitmap capturePreviewArtwork(View child,NavbarVisuals.Artwork a){
+        int width=Math.max(1,(int)Math.ceil(a.width)),height=Math.max(1,(int)Math.ceil(a.height));
+        if(a.width<=0||a.height<=0||width>1024||height>1024)return null;
+        Bitmap raw=null;
+        try{
+            raw=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
+            raw.setDensity(Bitmap.DENSITY_NONE);
+            Canvas art=new Canvas(raw);
+            art.translate(-childBox.left,-childBox.top);
+            matrixInWindow(child,viewMatrix);art.concat(viewMatrix);child.draw(art);
+            // Check the icon portion itself, not just the label. A bitmap
+            // with only text or a solid background isn't usable icon art.
+            int rows=Math.min(height,Math.max(0,(int)Math.ceil(a.cut)));
+            if(rows==0){raw.recycle();return null;}
+            int[] pixels=new int[width*rows];raw.getPixels(pixels,0,width,0,0,width,rows);
+            int ink=0;for(int pixel:pixels)if((pixel>>>24)>=32)ink++;
+            if(ink<Math.max(8,pixels.length/200)||ink>pixels.length*.95f){
+                raw.recycle();return null;
+            }
+            return raw;
+        }catch(RuntimeException|LinkageError ignored){
+            // Hardware-only drawables (including some profile images) are
+            // handled by the preview's local icon fallback, never the live bar.
+            if(raw!=null)raw.recycle();
+            return null;
         }
     }
     private void nativeRect(View v,RectF out){

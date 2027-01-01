@@ -1,8 +1,8 @@
 package dev.kraken.glass;
 
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.RectF;
-import android.graphics.RenderNode;
 import android.graphics.RuntimeShader;
 
 /** Shared optical geometry, artwork placement and shader configuration for the live navbar and preview. */
@@ -59,8 +59,9 @@ final class NavbarVisuals {
     }
     static final class Tab {
         final Artwork artwork;
-        final RenderNode node;
-        Tab(Artwork artwork,RenderNode node){this.artwork=artwork;this.node=node;}
+        final Bitmap bitmap;
+        Tab(Artwork artwork,Bitmap bitmap){this.artwork=artwork;this.bitmap=bitmap;}
+        boolean hasArtwork(){return bitmap!=null&&!bitmap.isRecycled();}
     }
     static final class Snapshot {
         final Tab[] tabs;
@@ -75,7 +76,8 @@ final class NavbarVisuals {
         }
         boolean valid(){
             if(screenWidth<=0||width<=0||height<=0||tabs.length<2)return false;
-            for(Tab tab:tabs)if(!tab.node.hasDisplayList())return false;
+            // A single unsupported drawable must not hide every other tab.
+            // Geometry remains usable even when one or more tabs need fallback art.
             return true;
         }
     }

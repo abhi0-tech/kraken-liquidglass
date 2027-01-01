@@ -1,6 +1,7 @@
 package dev.kraken.glass;
 
 import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -21,7 +22,7 @@ final class NavbarPreview {
     private final boolean dark;
     private final NavbarVisuals.Snapshot nativeArt;
     private final RenderNode scene=new RenderNode("PreviewScene"),base=new RenderNode("PreviewBase"),
-        lens=new RenderNode("PreviewLens"),glyphs=new RenderNode("PreviewGlyphs");
+        lens=new RenderNode("PreviewLens");
     private final RuntimeShader baseShader=new RuntimeShader(GlassShader.BAR_LAYER),
         pillShader=new RuntimeShader(GlassShader.PILL_LAYER),iconShader=new RuntimeShader(GlassShader.ICONS),
         glowShader=new RuntimeShader(GlassShader.GLOW);
@@ -29,6 +30,11 @@ final class NavbarPreview {
         lift=new GlassController.Spring();
     private final RectF bar=new RectF(),pill=new RectF();
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+    private final Paint glyphPaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+    private Bitmap glyphBitmap;
+    private BitmapShader glyphTexture;
+    private int glyphKey;
+    private boolean glyphReady;
     private int selected;
     private float density,scale,ratio=1,dragX=Float.NaN;
     private int w,h,count=5;
@@ -135,7 +141,7 @@ final class NavbarPreview {
         pill.set(middle-half,cy-renderedHeight/2,middle+half,cy+renderedHeight/2);
 
         // Record only the small preview card, never the settings window or feed.
-        scene.setPosition(0,0,w,h);base.setPosition(0,0,w,h);glyphs.setPosition(0,0,w,h);
+        scene.setPosition(0,0,w,h);base.setPosition(0,0,w,h);
         Canvas sc=scene.beginRecording(w,h);
         try{sc.drawBitmap(backdrop,null,new RectF(0,0,w,h),paint);}finally{scene.endRecording();}
         float blur=KrakenSettings.blur()?KrakenSettings.blurAmount():0;
@@ -153,37 +159,87 @@ final class NavbarPreview {
         NavbarVisuals.pillUniforms(pillShader,pill,bar,px,py,l,dark,save);
         lens.setRenderEffect(RenderEffect.createRuntimeShaderEffect(pillShader,"scene"));
 
-        Canvas ic=glyphs.beginRecording(w,h);
-        try{
-            for(int i=0;i<count;i++){
-                float x=slot(i);
-                if(captured){
-                    NavbarVisuals.Tab artwork=nativeArt.tabs[i];
-                    int saved=ic.save();
-                    ic.translate(x,cy);ic.scale(sx,sy);
-                    NavbarVisuals.drawArtwork(ic,artwork.artwork,0,0,KrakenSettings.iconLabels(),
-                        KrakenSettings.iconSize()/100f,artCanvas->artCanvas.drawRenderNode(artwork.node));
-                    ic.restoreToCount(saved);
-                }else fallbackIcon(ic,i,x,cy);
-            }
-        }finally{glyphs.endRecording();}
-        NavbarVisuals.iconUniforms(iconShader,pill,l,dark,save);
-        RenderEffect iconFx=RenderEffect.createRuntimeShaderEffect(iconShader,"scene");
-        if(KrakenSettings.glow()){
-            glowShader.setFloatUniform("halo",NavbarVisuals.halo(density,dark));
-            glowShader.setFloatUniform("strength",NavbarVisuals.glowStrength(dark));
-            iconFx=RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(glowShader,"scene"),iconFx);
-        }
-        glyphs.setRenderEffect(iconFx);
+        prepareGlyphs(captured,sx,sy,cy);
         int saved=canvas.save();
         try{
             canvas.scale(ratio,ratio);
-            canvas.drawRenderNode(base);canvas.drawRenderNode(lens);canvas.drawRenderNode(glyphs);
+            canvas.drawRenderNode(base);canvas.drawRenderNode(lens);
+            drawGlyphs(canvas,l,save);
         }finally{canvas.restoreToCount(saved);}
         if(pressed||lift.moving()||left.moving()||right.moving()||pulseElapsed<400)host.postInvalidateOnAnimation();
     }
 
-    /** First-run/disabled fallback. Real native artwork replaces it when available. */
+    /** Cache only the isolated icon row, invalidating when its actual appearance changes. */
+    private void prepareGlyphs(boolean captured,float sx,float sy,float cy){
+        int key=java.util.Objects.hash(w,h,count,selected,cy,sx,sy,bar.left,bar.right,bar.height(),
+            density,scale,KrakenSettings.iconSize(),KrakenSettings.iconLabels(),KrakenSettings.iconSpacing(),captured);
+        if(glyphReady&&glyphKey==key)return;
+        if(glyphBitmap==null||glyphBitmap.getWidth()!=w||glyphBitmap.getHeight()!=h){
+            glyphBitmap=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+            glyphBitmap.setDensity(Bitmap.DENSITY_NONE);
+        }else glyphBitmap.eraseColor(0);
+        Canvas ic=new Canvas(glyphBitmap);
+        for(int i=0;i<count;i++){
+            float x=slot(i);
+            NavbarVisuals.Tab tab=captured?nativeArt.tabs[i]:null;
+            if(tab!=null&&tab.hasArtwork()){
+                int saved=ic.save();
+                try{
+                    ic.translate(x,cy);ic.scale(sx,sy);
+                    NavbarVisuals.drawArtwork(ic,tab.artwork,0,0,KrakenSettings.iconLabels(),
+                        KrakenSettings.iconSize()/100f,artCanvas->artCanvas.drawBitmap(tab.bitmap,0,0,glyphPaint));
+                }finally{ic.restoreToCount(saved);}
+                // A second, post-transform check catches misaligned/cropped art
+                // even if the original tab bitmap contained visible pixels.
+                if(!hasRenderedIcon(x,cy,tab,sy))fallbackIcon(ic,i,x,cy);
+            }else fallbackIcon(ic,i,x,cy);
+        }
+        glyphTexture=new BitmapShader(glyphBitmap,Shader.TileMode.DECAL,Shader.TileMode.DECAL);
+        glyphKey=key;glyphReady=true;
+    }
+    private boolean hasRenderedIcon(float x,float cy,NavbarVisuals.Tab tab,float sy){
+        NavbarVisuals.Artwork a=tab.artwork;
+        float size=KrakenSettings.iconSize()/100f;
+        float centerY=cy;
+        if(KrakenSettings.iconLabels()){
+            float shift=Math.min(0f,a.cut-(a.cy+(a.iconBottom-a.cy)*size));
+            centerY+=(a.cy-a.height*.5f+shift)*sy;
+        }
+        float radius=Math.max(4,Math.min(12*density*scale*size,
+            Math.abs(a.iconBottom-a.iconTop)*sy*.5f*size));
+        int x0=Math.max(0,(int)Math.floor(x-radius)),x1=Math.min(w,(int)Math.ceil(x+radius));
+        int y0=Math.max(0,(int)Math.floor(centerY-radius)),y1=Math.min(h,(int)Math.ceil(centerY+radius));
+        if(x1<=x0||y1<=y0)return false;
+        int[] pixels=new int[(x1-x0)*(y1-y0)];
+        glyphBitmap.getPixels(pixels,0,x1-x0,x0,y0,x1-x0,y1-y0);
+        int ink=0;for(int pixel:pixels)if((pixel>>>24)>=32&&++ink>=4)return true;
+        return false;
+    }
+
+    /** Apply the same icon optics directly to owned pixels, not a nested display list. */
+    private void drawGlyphs(Canvas canvas,float l,boolean save){
+        glyphPaint.setShader(null);
+        try{
+            NavbarVisuals.iconUniforms(iconShader,pill,l,dark,save);
+            iconShader.setInputShader("scene",glyphTexture);
+            Shader effect=iconShader;
+            if(KrakenSettings.glow()){
+                glowShader.setFloatUniform("halo",NavbarVisuals.halo(density,dark));
+                glowShader.setFloatUniform("strength",NavbarVisuals.glowStrength(dark));
+                glowShader.setInputShader("scene",iconShader);
+                effect=glowShader;
+            }
+            glyphPaint.setShader(effect);
+            canvas.drawRect(0,0,w,h,glyphPaint);
+        }catch(RuntimeException|LinkageError ignored){
+            // Prefer visible icons over losing the entire foreground on a
+            // device that cannot compose runtime shaders in the preview.
+            glyphPaint.setShader(null);
+            canvas.drawBitmap(glyphBitmap,0,0,glyphPaint);
+        }finally{glyphPaint.setShader(null);}
+    }
+
+    /** First-run/disabled/unsupported-native fallback. */
     private void fallbackIcon(Canvas c,int i,float x,float y){
         boolean labels=KrakenSettings.iconLabels();
         float unit=density*scale,sz=unit*KrakenSettings.iconSize()/100f;
